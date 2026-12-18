@@ -1,5 +1,5 @@
 // Full activity view: every stored field, the COROS summary, laps, splits, route and per-sample charts.
-import { $, s, actions, api, button, esc, fmt, units, distance, duration, fullDate, item, modal, tip, toast, pill,
+import { $, s, actions, api, button, curve, esc, fmt, units, distance, duration, fullDate, item, modal, tip, toast, pill,
   convert, unitLabel, us, paceText, paceUnit, localizeText, rowActions } from './ui.js'
 import { statsGrid } from './overview.js'
 
@@ -111,7 +111,7 @@ function series(trace, label, values, { text, invert = false, color = 'teal' } =
     const k = (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo || 1)
     return 6 + (invert ? k : 1 - k) * (H - 12)
   }
-  const line = pts.map(([t, v], i) => `${i ? 'L' : 'M'}${(t / end * W).toFixed(1)} ${y(v).toFixed(1)}`).join('')
+  const line = curve(pts.map(([t, v]) => [+(t / end * W).toFixed(1), +y(v).toFixed(1)]))
   return `<div class="act-series ${color}"><div class="row"><b>${label}</b>
       <small>avg ${text(avg)} · range ${text(invert ? hi : lo)} – ${text(invert ? lo : hi)}</small></div>
     <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)} over time">
@@ -195,7 +195,7 @@ function lapTable(a, laps, title) {
 function recoveryCurve(bpm) {
   if (!bpm?.length) return ''
   const lo = Math.min(...bpm), hi = Math.max(...bpm), W = 600, H = 90
-  const line = bpm.map((v, i) => `${i ? 'L' : 'M'}${(i / (bpm.length - 1) * W).toFixed(1)} ${(6 + (1 - (v - lo) / (hi - lo || 1)) * (H - 12)).toFixed(1)}`).join('')
+  const line = curve(bpm.map((v, i) => [+(i / (bpm.length - 1 || 1) * W).toFixed(1), +(6 + (1 - (v - lo) / (hi - lo || 1)) * (H - 12)).toFixed(1)]))
   const at = s => bpm[s - 1]
   return `<div class="act-series rose"><div class="row"><b>Heart rate recovery</b>
       <small>${at(1)} bpm at stop${at(60) ? ` · ${at(60)} after 1 min (−${at(1) - at(60)})` : ''}${at(120) ? ` · ${at(120)} after 2 min (−${at(1) - at(120)})` : ''}</small></div>

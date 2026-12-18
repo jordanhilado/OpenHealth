@@ -108,3 +108,22 @@ test('date ranges use short months and name the year once unless the range cross
   assert.equal(dateSpan('2026-09-19', '2026-12-17'), 'Sep 19 – Dec 17, 2026')
   assert.equal(dateSpan('2025-12-29', '2026-01-04'), 'Dec 29, 2025 – Jan 4, 2026')
 })
+
+test('Chart lines are smooth curves that never overshoot the values they join', async () => {
+  const { curve, curveSegments } = await import('../openhealth/static/ui.js')
+  const { chart } = await import('../openhealth/static/overview.js')
+  const points = [[0, 50], [10, 10], [20, 12], [30, 90], [40, 90], [55, 20]]
+  const segments = curveSegments(points)
+  assert.equal(segments.length, points.length - 1)
+  segments.forEach((segment, i) => {
+    const [, y1, , y2, x, y] = segment.slice(1).split(' ').map(Number)
+    const lo = Math.min(points[i][1], points[i + 1][1]), hi = Math.max(points[i][1], points[i + 1][1])
+    assert.ok(segment.startsWith('C') && y1 >= lo && y1 <= hi && y2 >= lo && y2 <= hi, segment)
+    assert.deepEqual([x, y], points[i + 1])
+  })
+  assert.equal(curve([]), '')
+  assert.equal(curve([[3, 4]]), 'M3 4')
+  assert.equal(curve([[0, 0], [9, 9]]), 'M0 0C3 3 6 6 9 9')
+  const html = chart([41, 47, 44, 52, 49].map((rhr, i) => ({ day: `2026-12-1${i}`, rhr })), 'rhr')
+  assert.match(html, /class="chart-line" d="M[\d. ]+C/)
+})

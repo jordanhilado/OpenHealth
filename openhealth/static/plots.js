@@ -1,4 +1,4 @@
-import { esc, dayText, fullDate, fmt, convert, unitLabel, us, paceText, paceUnit, paceFromSpeed, reportMetric } from './ui.js'
+import { esc, curve, curveSegments, dayText, fullDate, fmt, convert, unitLabel, us, paceText, paceUnit, paceFromSpeed, reportMetric } from './ui.js'
 import { isoDay, quantile, typeNames } from './fitness.js'
 
 const queue = []
@@ -126,23 +126,29 @@ function eventMarks(events, x, start, end, top, bottom, right, small = false) {
   }).join('')
 }
 function linePath(points, x, y, color, thickness = 2.4, maxGap = Infinity) {
-  let commands = '', previous = null
+  const runs = []
+  let previous = null
   for (const p of points) {
     if (!Number.isFinite(p.value)) { previous = null; continue }
-    const join = previous && p.t - previous.t <= maxGap
-    commands += `${join ? 'L' : 'M'}${x(p.t)} ${y(p.value)}`
+    if (!previous || p.t - previous.t > maxGap) runs.push([])
+    runs.at(-1).push([x(p.t), y(p.value)])
     previous = p
   }
-  return `<path d="${commands}" fill="none" stroke="${color}" stroke-width="${thickness}" stroke-linejoin="round" stroke-linecap="round"/>`
+  return `<path d="${runs.map(curve).join('')}" fill="none" stroke="${color}" stroke-width="${thickness}" stroke-linejoin="round" stroke-linecap="round"/>`
 }
 function medianLine(points, x, y, compact = false) {
   let path = ''
   const color = 'var(--trend-ink)'
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i]
-    if (a.value == null || b.value == null) continue
-    path += line(x(a.t), y(a.value), x(b.t), y(b.value), 'median-stroke', a.wide || b.wide ? 'stroke-dasharray="5 5"' : '')
+  const draw = run => curveSegments(run.map(p => [x(p.t), y(p.value)])).forEach((segment, i) => {
+    path += `<path d="M${x(run[i].t)} ${y(run[i].value)}${segment}" class="median-stroke" fill="none"${run[i].wide || run[i + 1].wide ? ' stroke-dasharray="5 5"' : ''}/>`
+  })
+  let run = []
+  for (const p of points) {
+    if (p.value != null) { run.push(p); continue }
+    draw(run)
+    run = []
   }
+  draw(run)
   const last = points.findLast(p => p.value != null)
   return path + (last ? dot(x(last.t), y(last.value), compact ? 3.5 : 5, color) : '')
 }

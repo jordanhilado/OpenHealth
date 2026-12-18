@@ -1,4 +1,4 @@
-import { $, s, actions, forms, changes, icon, badge, button, small, action, cap, blank, esc, field, select, tip,
+import { $, s, actions, curve, forms, changes, icon, badge, button, small, action, cap, blank, esc, field, select, tip,
   link, modal, fmt, units, convert, unitLabel, unitSuffix, amount, valueText, distance, duration, dayText, fullDate, dateSpan, dayData, items, average, rangeData, shift, ageReadings, toast } from './ui.js'
 import { runnerCards, forecastCard } from './running.js'
 import { gettingStarted } from './data.js'
@@ -56,14 +56,6 @@ const how = {
   sleep_hr_min: 'The minimum recorded pulse during an asleep interval, grouped by wake-up date. Awake intervals are excluded. Resting HR and the daily minimum are never substituted. Enable detailed sleep sync in Settings or import overlapping Apple Health samples.',
 }
 
-function shape(points) {
-  return points.reduce((path, [x, y], i) => {
-    if (!i) return `M${x} ${y}`
-    const [a, b] = points[i - 1]
-    const dx = (x - a) * .38
-    return `${path}C${a + dx} ${b} ${x - dx} ${y} ${x} ${y}`
-  }, '')
-}
 
 let graphId = 0
 export function chart(data, key, { color = metrics[key]?.[3] || 'teal', unit = metrics[key]?.[1] ?? '', tiny = false, bars = false } = {}) {
@@ -100,10 +92,10 @@ export function chart(data, key, { color = metrics[key]?.[3] || 'teal', unit = m
   const all = lines.flat()
   // Missing days are bridged with a dashed line rather than breaking the trend; no value is invented for them.
   const series = bars ? lines.map(points => points.map(([x, yy]) => `<rect x="${x - width * .32}" y="${yy}" width="${width * .64}" height="${h - yy}" rx="${Math.min(5, width * .2)}" fill="currentColor" opacity=".84"/>`).join('')).join('') :
-    `${all.length > 1 ? `<path d="${shape(all)}L${all.at(-1)[0]} ${h}H${all[0][0]}Z" fill="url(#${id})"/>` : ''}
-    ${lines.slice(1).map((points, i) => `<path class="chart-gap" d="${shape([lines[i].at(-1), points[0]])}" fill="none" stroke="currentColor" stroke-width="${stroke * .6}" stroke-dasharray="${tiny ? '2 2' : '4 5'}" stroke-linecap="round" opacity=".55" vector-effect="non-scaling-stroke"/>`).join('')}
+    `${all.length > 1 ? `<path d="${curve(all)}L${all.at(-1)[0]} ${h}H${all[0][0]}Z" fill="url(#${id})"/>` : ''}
+    ${lines.slice(1).map((points, i) => `<path class="chart-gap" d="${curve([lines[i].at(-1), points[0]])}" fill="none" stroke="currentColor" stroke-width="${stroke * .6}" stroke-dasharray="${tiny ? '2 2' : '4 5'}" stroke-linecap="round" opacity=".55" vector-effect="non-scaling-stroke"/>`).join('')}
     ${lines.map(points => points.length === 1 ? `<circle cx="${points[0][0]}" cy="${points[0][1]}" r="${tiny ? 2 : 3.5}" fill="currentColor"/>` :
-      `<path class="chart-line" d="${shape(points)}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('')}`
+      `<path class="chart-line" d="${curve(points)}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('')}`
   const svg = `<svg class="plot ${color}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${grad}${series}</svg>`
   if (tiny) return `<span class="mini">${svg}</span>`
   const ticks = [4, 3, 2, 1, 0].map(i => `<span class="grid-line" style="bottom:${i * 25}%"><b>${tickText(lo + grid * i)}</b></span>`).join('')

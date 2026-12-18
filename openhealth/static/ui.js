@@ -150,6 +150,35 @@ export const paceText = secondsPerKm => {  // m:ss per mile or km
   const sec = Math.round(secondsPerKm * (us() ? MI : 1))
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
 }
+// A smooth line through [x, y] points (x ascending). Each bend is eased so the curve never rises above or dips
+// below the two values it joins, so no peak or trough is invented between measurements.
+export function curveSegments(points) {
+  const n = points.length
+  if (n < 2) return []
+  const r = v => Math.round(v * 100) / 100
+  const dx = [], slope = []
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(points[i + 1][0] - points[i][0])
+    slope.push(dx[i] > 0 ? (points[i + 1][1] - points[i][1]) / dx[i] : 0)
+  }
+  const tangent = points.map((_, i) => {
+    if (!i || i === n - 1) return 0
+    const a = slope[i - 1], b = slope[i]
+    return a * b <= 0 ? 0 : 3 * (dx[i - 1] + dx[i]) / ((2 * dx[i] + dx[i - 1]) / a + (dx[i] + 2 * dx[i - 1]) / b)
+  })
+  const edge = (s, next) => {
+    const m = (3 * s - next) / 2
+    return m * s <= 0 ? 0 : Math.abs(m) > 3 * Math.abs(s) ? 3 * s : m
+  }
+  tangent[0] = n > 2 ? edge(slope[0], tangent[1]) : slope[0]
+  tangent[n - 1] = n > 2 ? edge(slope[n - 2], tangent[n - 2]) : slope[n - 2]
+  return dx.map((d, i) => {
+    const [x, y] = points[i], [x2, y2] = points[i + 1]
+    if (d <= 0) return `L${r(x2)} ${r(y2)}`
+    return `C${r(x + d / 3)} ${r(y + tangent[i] * d / 3)} ${r(x2 - d / 3)} ${r(y2 - tangent[i + 1] * d / 3)} ${r(x2)} ${r(y2)}`
+  })
+}
+export const curve = points => points.length ? `M${points[0][0]} ${points[0][1]}${curveSegments(points).join('')}` : ''
 export const fmt = (value, precision = 1) => value == null ? '—' : Number(value).toLocaleString('en-US', { maximumFractionDigits: precision })
 export const num = (name, label, value = '', attrs = '') => field(name, label, 'number', value, `step="any" min="0" ${attrs}`)
 // A number typed in the profile's units; the submit handler converts it back to the stored unit.
