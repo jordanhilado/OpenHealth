@@ -7,13 +7,13 @@ import { gettingStarted } from '../openhealth/static/data.js'
 test('Overview chooses an eligible step week, falls back to an earlier panel and never borrows future results', () => {
   s.db = {
     today: '2026-04-09', days: [], items: [], movement: [],
-    profile: { name: 'Test', timezone: 'UTC', sleep_goal: 480, step_goal: 9000 },
+    profile: { name: 'Test', timezone: 'UTC', sleep_goal: 480, step_goal: 9000, kcal_goal: 1000 },
   }
   s.day = s.db.today
   const ageCard = () => {
     const html = overview()
     const rings = html.matchAll(/class="ring-name">([^<]+)/g)
-    assert.deepEqual([...rings].map(m => m[1]), ['Strain', 'Recovery', 'Sleep'])
+    assert.deepEqual([...rings].map(m => m[1]), ['Strain', 'Recovery', 'Sleep', 'Steps', 'Calories'])
     assert.match(html, /<a class="blue" href="#records\/age"[^>]*>\s*<svg[^>]*>.*?<\/svg><span>Biological age<\/span>/s)
     return html.match(/href="#records\/age"[^>]+aria-label="([^"]+)"/)[1]
   }

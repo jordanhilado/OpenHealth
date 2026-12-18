@@ -229,24 +229,6 @@ def create_app(folder=None, origin=None):
             providers.save(g.db, key, data)
         return providers.public(g.db, key)
 
-    @app.get("/api/checkin.ics")
-    def reminder():
-        p = store.get(g.db, "profile")
-        if not p.get("checkin_time"):
-            raise Problem("Set a daily check-in time in Journal.", 409)
-        local = datetime.now(ZoneInfo(p["timezone"]))
-        start = datetime.combine(local.date(), datetime.strptime(p["checkin_time"], "%H:%M").time(), local.tzinfo)
-        if start < local:
-            start += timedelta(days=1)
-        uid = hmac.digest(key, b"checkin-event", "sha256").hex()[:24]
-        lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//OpenHealth//Journal//EN", "BEGIN:VEVENT",
-                 f"UID:{uid}@openhealth.local", f"DTSTAMP:{datetime.now(UTC):%Y%m%dT%H%M%SZ}",
-                 f"DTSTART;TZID={p['timezone']}:{start:%Y%m%dT%H%M%S}", "DURATION:PT5M", "RRULE:FREQ=DAILY",
-                 "SUMMARY:OpenHealth check-in", "CLASS:PRIVATE", "BEGIN:VALARM", "TRIGGER:PT0M",
-                 "ACTION:DISPLAY", "DESCRIPTION:Daily check-in", "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""]
-        return Response("\r\n".join(lines), mimetype="text/calendar",
-                        headers={"Content-Disposition": "attachment; filename=openhealth-checkin.ics"})
-
     def dashboard(profile, entries, demo=False):
         days, items, duplicates = insights.summarize(entries, profile)
         today = model.today(profile)
@@ -484,37 +466,31 @@ def create_app(folder=None, origin=None):
                 raise Problem("No data submitted.")
         return run.counts
 
-    @app.post("/api/plan/<kind>")
-    def plan(kind):
+    @app.post("/api/plan/training")
+    def plan():
         data = payload()
         settings = store.get(g.db, "profile")
-        if kind == "training":
-            entries = insights.training_plan(data)
-        elif kind == "meals":
-            entries = services.meal_plan(data, settings)
-        else:
-            raise Problem("Unknown plan type.")
+        entries = insights.training_plan(data)
         if data.get("model", "template") != "template":
             if data.get("save") is not True:
                 config = providers.selected(g.db, key, data["model"], data.get("consent"))
                 start = (date.fromisoformat(model.today(settings)) - timedelta(days=27)).isoformat()
                 days = insights.summarize(rows(g.db), settings)[0]
                 recent = [d for d in days if start <= d["day"] <= model.today(settings)]
-                entries = services.personalized_plan(kind, entries, data, settings, recent, config)
+                entries = services.personalized_plan(entries, data, settings, recent, config)
             else:
                 # Persist the exact preview. A second model call could change what the owner approved.
                 preview = data.get("preview")
                 if not isinstance(preview, list) or len(preview) != len(entries):
                     raise Problem("Review the plan again before saving.")
-                fields = ("title", "note", "blocks") if kind == "training" else ("title", "note", *model.NUTRITION)
                 for row, approved in zip(entries, preview):
                     if not isinstance(approved, dict) or approved.get("day") != row["day"]:
                         raise Problem("Plan dates changed. Create a new preview.")
-                    row.update({k: approved[k] for k in fields if k in approved})
+                    row.update({k: approved[k] for k in ("title", "note", "blocks") if k in approved})
         if data.get("save") is True:
             with g.db:
                 for i in entries:
-                    ident = f'{i["plan"]}:{i["day"]}:{i.get("slot", "")}'
+                    ident = f'{i["plan"]}:{i["day"]}:'
                     if g.db.execute("SELECT 1 FROM entries WHERE source='Planner' AND external=?", (ident,)).fetchone():
                         raise Problem("A plan with those dates and goal already exists. Remove it or change the start.", 409)
                     store.save(g.db, i["kind"], i["day"], "Planner", i, external=ident)
@@ -525,7 +501,7 @@ def create_app(folder=None, origin=None):
         label = text(payload().get("plan"), "Plan")
         with g.db:
             result = g.db.execute("""DELETE FROM entries WHERE source='Planner' AND json_extract(body,'$.plan')=?
-                                     AND (json_extract(body,'$.done')=0 OR json_extract(body,'$.planned')=1)""", (label,))
+                                     AND json_extract(body,'$.done')=0""", (label,))
         return {"removed": result.rowcount}
 
     @app.post("/api/plan/schedule")
@@ -567,18 +543,9 @@ def create_app(folder=None, origin=None):
             store.save(g.db, "chat", model.today(p), "Manual", {"question": data["question"], "answer": reply, "mode": mode})
         return {"answer": reply}
 
-    @app.post("/api/weather")
-    def weather():
-        return services.weather(payload().get("city"))
-
     @app.post("/api/research")
     def research():
         return jsonify(services.research(payload().get("query")))
-
-    @app.post("/api/food")
-    def food():
-        config = providers.selected(g.db, key, request.form.get("provider", "ollama"), request.form.get("consent") == "on")
-        return services.ai_food(request.form.get("description", ""), request.files.get("file"), config)
 
     @app.post("/api/transcribe")
     def voice():

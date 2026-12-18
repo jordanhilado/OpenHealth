@@ -1,6 +1,5 @@
 """Owner-configured model clients. Credentials never enter the profile or portable backups."""
 
-import base64
 import json
 import os
 import re
@@ -125,43 +124,32 @@ def strict_schema(value):
     return result
 
 
-def complete(request_json, config, system, prompt, *, image=None, mime=None, history=(), schema=None):
+def complete(request_json, config, system, prompt, *, history=(), schema=None):
     provider, model, key = config["provider"], config["model"], config["api_key"]
     label = PROVIDERS[provider][0]
     url = config["url"]
-    encoded = base64.b64encode(image).decode() if image else None
     if schema:
         schema = strict_schema(schema)
         system += "\nReturn only valid JSON conforming to this schema: " + store.encoded(schema)
     if provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2026-10-21"}
-        content = [{"type": "text", "text": prompt}]
-        if encoded:
-            content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": mime, "data": encoded}})
         body = {"model": model, "max_tokens": 8192, "system": system,
-                "messages": [*history, {"role": "user", "content": content}]}
+                "messages": [*history, {"role": "user", "content": [{"type": "text", "text": prompt}]}]}
         if schema:
             body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
     elif provider == "gemini":
         headers = {"x-goog-api-key": key}
         url += "/" + quote(model, safe="") + ":generateContent"
-        parts = [{"text": prompt}]
-        if encoded:
-            parts.insert(0, {"inlineData": {"mimeType": mime, "data": encoded}})
         contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
                     for m in history]
         body = {"systemInstruction": {"parts": [{"text": system}]},
-                "contents": [*contents, {"role": "user", "parts": parts}]}
+                "contents": [*contents, {"role": "user", "parts": [{"text": prompt}]}]}
         if schema:
             body["generationConfig"] = {"responseMimeType": "application/json", "responseJsonSchema": schema}
     else:
         headers = {"api-key": key} if provider == "azure" else {"Authorization": "Bearer " + key}
-        content = prompt
-        if encoded:
-            content = [{"type": "text", "text": prompt},
-                       {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}}]
         body = {"model": model, "messages": [{"role": "system", "content": system},
-                                             *history, {"role": "user", "content": content}]}
+                                             *history, {"role": "user", "content": prompt}]}
         if schema:
             body["response_format"] = ({"type": "json_schema", "json_schema": {
                 "name": "openhealth", "schema": schema, "strict": True}}

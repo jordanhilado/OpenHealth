@@ -13,7 +13,6 @@
   --road: #5ea8f7; --trail: #f5b942; --treadmill: #8fd13f; --excluded: #7d808c;
   --season-1: #55598f; --season-2: #6f6ce4; --season-3: #99a3f1; --season-4: #d6dcfb;
   --stage-deep: #6864e0; --stage-light: #aab2f4; --stage-rem: #5ea8f7; --stage-awake: #f5b942;
-  --macro-protein: #8fd13f; --macro-carbs: #9aa1f2; --macro-fat: #f5b942;
   --tip-bg: #383b46; --tip-ink: #cfd1da; --warn-bg: #4a3b1c; --warn-ink: #fbd58a; --error-bg: #4d262d; --error-ink: #ffadb9;
   --sheen: linear-gradient(#ffffff0f, #fff0 130px);
   --depth-card: inset 0 1px 0 #ffffff1c, inset 0 0 0 1px #ffffff0a, inset 0 -1px 0 #00000033, 0 1px 2px #00000047, 0 18px 32px -14px #000000b8;

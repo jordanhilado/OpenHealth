@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import store
 from .insights import summarize
-from .model import DAILY, Problem, profile
+from .model import DAILY, Problem, profile, retired
 
 
 def daily_csv(days):
@@ -59,7 +59,8 @@ def restore(db, path):
             if sha != f["sha"]:
                 raise Problem("Backup file checksum mismatch.")
             db.execute("UPDATE files SET created=? WHERE sha=?", (f["created"], sha))
-        for row in manifest["entries"]:
+        entries = [row for row in manifest["entries"] if not retired(row)]
+        for row in entries:
             uid, outcome = store.save(db, row["kind"], row["day"], row["source"], row,
                                       external=row["external"], file=row["file"])
             if outcome != "added":
@@ -68,4 +69,4 @@ def restore(db, path):
         db.executemany("""INSERT INTO runs(id,source,started,ended,status,added,changed,unchanged,detail,file)
                           VALUES(:id,:source,:started,:ended,:status,:added,:changed,:unchanged,:detail,:file)""",
                        json.loads(z.read("history.json")))
-    return len(manifest["entries"])
+    return len(entries)

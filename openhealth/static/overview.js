@@ -1,5 +1,5 @@
 import { $, s, actions, curve, forms, changes, icon, badge, button, small, action, cap, blank, esc, field, select, tip,
-  link, modal, fmt, units, convert, unitLabel, unitSuffix, amount, valueText, distance, duration, dayText, fullDate, dateSpan, dayData, items, average, rangeData, shift, ageReadings, toast } from './ui.js'
+  link, modal, fmt, units, convert, unitLabel, unitSuffix, amount, valueText, distance, duration, dayText, fullDate, dateSpan, dayData, items, average, rangeData, shift, ageReadings, toast, moods, pageTabs } from './ui.js'
 import { runnerCards, forecastCard } from './running.js'
 import { gettingStarted } from './data.js'
 import { queuePlot, customPlot } from './plots.js'
@@ -31,11 +31,7 @@ const metrics = {
   vo2: ['VO₂ max', 'ml/kg/min', 'breath', 'teal'],
   weight: ['Body weight', 'kg', 'trends', 'blue'],
   glucose: ['Blood glucose', 'mg/dL', 'drop', 'rose'],
-  water: ['Water', 'ml', 'drop', 'blue'], caffeine: ['Caffeine', 'mg', 'nutrition', 'orange'],
-  mood: ['Mood', '/ 5', 'journal', 'purple'], felt_energy: ['Reported energy', '/ 5', 'journal', 'teal'],
-  sunlight: ['Sunlight', 'min', 'sun', 'orange'], screen: ['Screen time', 'min', 'clock', 'blue'],
-  food_kcal: ['Logged food', 'kcal', 'nutrition', 'teal'], protein: ['Protein', 'g', 'nutrition', 'purple'],
-  carbs: ['Carbs', 'g', 'nutrition', 'teal'], fat: ['Fat', 'g', 'nutrition', 'orange'], fiber: ['Fiber', 'g', 'nutrition', 'blue'],
+  mood: ['Mood', '/ 5', 'journal', 'purple'],
 }
 const options = () => Object.entries(metrics).map(([k, v]) => [k, v[0]])
 function withLifestyle() {
@@ -52,6 +48,8 @@ const how = {
   effort_load: 'Workout minutes times perceived effort (1–10). Without an effort rating, we use (average HR − 70) ÷ 13, limited to 1–10, or 3 if HR is missing. These are rough effort units, not COROS Training Load.',
   stress: 'Reported by your device or entered by you. A resting pulse alone cannot reliably measure stress.',
   energy: 'An illustrative daily balance: recovery minus 55 × strain ÷ 21 and 20% of your stress score. A missing input leaves this blank. This is not a real-time battery.',
+  steps: 'The ring fills toward your daily step goal, which you can change in Settings. Steps come from the highest-priority source available on that day.',
+  kcal: 'Active calories burned through movement and exercise, as reported by your device. The ring fills toward your daily goal: 1,000 kcal unless you change it in Settings.',
   hrv: 'Heart rate variability varies with measurement method and timing. Apple Health exports SDNN. Compare consistent sources; the personal baseline uses the same source only.',
   sleep_hr_min: 'The minimum recorded pulse during an asleep interval, grouped by wake-up date. Awake intervals are excluded. Resting HR and the daily minimum are never substituted. Enable detailed sleep sync in Settings or import overlapping Apple Health samples.',
 }
@@ -122,8 +120,8 @@ function ranges(labels = [7, 14, 30, 90]) {
 }
 
 // A rise is good news for most metrics, bad news for a few (resting pulse, stress) and neither for the rest (weight).
-const lowerIsBetter = ['rhr', 'sleep_hr_min', 'stress', 'awake', 'screen']
-const noDirection = ['hr', 'respiration', 'weight', 'glucose', 'strain', 'effort_load', 'load', 'kcal', 'caffeine', 'food_kcal', 'carbs', 'fat']
+const lowerIsBetter = ['rhr', 'sleep_hr_min', 'stress', 'awake']
+const noDirection = ['hr', 'respiration', 'weight', 'glucose', 'strain', 'effort_load', 'load', 'kcal']
 export function delta(a, b, unit = '%', key = '') {
   if (a == null || b == null || b === 0) return ''
   const change = unit === '%' ? (a - b) / b * 100 : a - b
@@ -155,7 +153,10 @@ const ringStops = {
   fair: ['#ffec99', '#ffd43b', '#f5a524'],
   low: ['#ffc4a8', '#ff8a5c', '#f0503c'],
   sleep: ['#bcd2fd', '#8f96ee', '#6152db'],
+  steps: ['#bfe0ff', '#6fb4fa', '#2f7fe0'],
+  kcal: ['#ffc6d3', '#fb7f9b', '#e83e6c'],
 }
+
 const GROOVE = 38.9, STROKE = 6.4
 const channel = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)
 function blend(stops, t) {
@@ -216,6 +217,9 @@ function scores(d) {
       rec == null ? 'No data' : rec >= 80 ? 'Optimal' : rec >= 55 ? 'Moderate' : 'Low'],
     ['sleep', 'Sleep', d.sleep_score ?? (sleep == null ? null : Math.min(100, sleep / goal * 100)), ringStops.sleep,
       sleep == null ? 'No data' : duration(sleep, false)],
+    ...[['steps', 'Steps', s.db.profile.step_goal, ''], ['kcal', 'Calories', s.db.profile.kcal_goal, ' kcal']].map(([key, title, total, unit]) =>
+      [key, title, d[key] == null ? null : Math.min(100, d[key] / total * 100), ringStops[key],
+        d[key] == null ? 'No data' : `${fmt(d[key])} / ${fmt(total)}${unit}`]),
   ]
   return `<section class="panel rings" aria-label="Daily scores">${cells.map(([key, title, pct, stops, note, zone, extra = '']) => `
     <button class="ring-cell" ${action('metric-info', key)} aria-label="${title}: ${pct == null ? 'no data' : `${Math.round(pct)}%`}. ${note}.${extra}">
@@ -272,30 +276,21 @@ export function activityList(rows) {
 }
 
 export function overview() {
-  const d = dayData(), p = s.db.profile
+  const d = dayData()
   const last = s.db.runs?.[0]
   const log = items('journal', s.day)[0]
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: p.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format()
-  const due = p.checkin_time && !log && s.day === s.db.today && time >= p.checkin_time
-  return `<div class="hero">${scores(d)}${insight(d)}</div>${gettingStarted()}
-    ${due ? `<div class="check-in due">${icon('journal', 20)}<b>It’s time for your daily check-in.</b>${button('entry', 'Check in', 'arrow', 'btn compact', 'journal')}</div>` : ''}
+  return `${scores(d)}${insight(d)}${gettingStarted()}
     ${last && ['error', 'partial'].includes(last.status) ? `<a class="warning" href="#sources">${icon('info', 17)}${last.status === 'partial' ? 'Some data was not mapped.' : 'Last sync failed.'} Review Data sources ${icon('arrow', 15)}</a>` : ''}
-    <div class="quick-history">${[['steps', 'Steps', fmt(d.steps)], ['hrv', 'HRV', units(d.hrv, 'ms')], ['sleep_hr_min', 'Sleep low', units(d.sleep_hr_min, 'bpm')]].map(([k, name, value]) =>
+    <div class="quick-history">${[['hrv', 'HRV', units(d.hrv, 'ms')], ['sleep_hr_min', 'Sleep low', units(d.sleep_hr_min, 'bpm')]].map(([k, name, value]) =>
       `<button class="${metrics[k][3]}" ${action('history-view', k)}>${icon(metrics[k][2], 17)}<span>${name}</span><b>${value}</b>${icon('right', 14)}</button>`).join('')}${ageCard()}</div>
     ${runnerCards()}${forecastCard()}
     <div class="overview-grid">${trendPanel()}${monitor(d)}
     <article class="panel">${cap('Recent activities', link('activities', 'View all'))}
       ${activityList(items('activity').filter(i => i.day <= s.day).slice(0, 3))}</article>
-    <article class="panel">${cap('Daily goals', link('journal', 'Journal'))}
-      ${progress('Steps', d.steps, p.step_goal, 'walk', 'teal')}
-      ${progress('Sleep', d.sleep, p.sleep_goal, 'sleep', 'purple', 'duration')}
-      <div class="check-in">${icon('journal', 19)}<b>${log ? 'Checked in' : 'Daily check-in'}</b>${button('entry', log ? 'Update' : 'Check in', '', 'btn compact', 'journal')}</div>
+    <article class="panel journal-card">${cap('Journal', link('journal', 'View all'))}
+      <p>${log?.note ? esc(log.note) : 'How are you feeling? Pick a mood and write down what is on your mind.'}</p>
+      <div class="check-in">${icon('journal', 19)}<b>${log?.mood ? `Mood: ${moods[Math.round(log.mood) - 1]}` : log ? 'Entry saved' : 'No entry yet'}</b>${button('entry', log ? 'Edit' : 'Write entry', '', 'btn compact', 'journal')}</div>
     </article></div>`
-}
-
-function progress(label, value, total, glyph, color, unit = '') {
-  return `<div class="progress-row ${color}"><div>${icon(glyph, 17)}<b>${label}</b><span>${unit === 'duration' ? `${amount(value, unit)} / ${amount(total, unit)}` : `${fmt(value)} / ${fmt(total)} ${unit}`}</span></div>
-    <div class="track"><i style="width:${Math.min(100, 100 * (value || 0) / total)}%"></i></div></div>`
 }
 
 export function statsGrid(values) {
@@ -392,7 +387,7 @@ export function trends() {
   const bins = count === 1 && keys.includes('steps') && data[0]?.step_hours
   const stepRows = bins && bins.map((steps, i) => ({ day: to, tick: `${String(i).padStart(2, '0')}:00`, steps }))
   const steps = stats[keys.indexOf('steps')]
-  return `<article class="panel stack">
+  return `<div class="report-toolbar row">${pageTabs('trends')}</div><article class="panel stack">
     ${historyControls(keys, period, start, to)}
     ${steps ? `<div class="step-summary"><span>Total steps</span><strong>${fmt(steps.total, 0)}</strong>
       <small>${fmt(steps.avg, 0)} per recorded day · ${all.filter(d => d.steps >= s.db.profile.step_goal).length} days at goal · ${steps.count} of ${count} days recorded</small></div>` : ''}

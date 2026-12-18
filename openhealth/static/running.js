@@ -1,6 +1,7 @@
 import { $, s, actions, forms, changes, api, button, small, link, icon, pill, cap, blank, tip, action, select, field, area, submit,
   esc, fmt, dayText, fullDate, dateSpan, dayField, items, modal, close, toast, mutate, owner, us, convert, unconvert, unitLabel, unitSuffix, amount,
-  paceText, paceUnit, reportMetric, reportMetricUnit } from './ui.js'
+  paceText, paceUnit, reportMetric, reportMetricUnit, pageTabs, group } from './ui.js'
+import { loadGraphs } from './training.js'
 import { races, raceForecast, raceComparison, clock, parseClock } from './predictions.js'
 import { defaults, dayNumber, isoDay, runningReport, performanceHistory, metricNames,
   catalogue, customSeries } from './fitness.js'
@@ -12,9 +13,12 @@ const models = [['auto', 'Auto · best available'], ['power', 'Power'], ['hr', '
 const sportOptions = [['all', 'All activities'], ['run', 'Running'], ['bike', 'Cycling']]
 const timeRanges = [[42, '6W'], [90, '90D'], [180, '6M'], [365, '1Y'], [0, 'All']]
 const loadKeys = [['ctl', 'Fitness', 'CTL'], ['atl', 'Fatigue', 'ATL'], ['tsb', 'Form', 'TSB']]
-const range = () => s.filters.loadRange ?? 180
-const rangeButtons = () => `<div class="ranges">${timeRanges.map(([v, t]) =>
-  `<button class="${range() === v ? 'selected' : ''}" ${action('pm-range', v)}>${t}</button>`).join('')}</div>`
+// Each chart keeps its own window, in days (0 is all history): the full reports and the two Overview cards.
+const spans = { loadRange: 180, runRange: 0, formRange: 90 }
+const range = (key = 'loadRange') => s.filters[key] ?? spans[key]
+const rangeButtons = (key = 'loadRange') => `<div class="ranges">${timeRanges.map(([v, t]) =>
+  `<button class="${range(key) === v ? 'selected' : ''}" ${action('pm-range', `${key} ${v}`)}>${t}</button>`).join('')}</div>`
+const spanText = key => ({ 42: 'Last 6 weeks', 90: 'Last 90 days', 180: 'Last 6 months', 365: 'Last year', 0: 'All history' })[range(key)]
 const metricLabel = cfg => cfg.metric === 'pace' ? `Pace at ${cfg.target} bpm`
   : cfg.metric === 'beats' ? `Heartbeats per ${us() ? 'mile' : 'kilometer'}` : metricNames[cfg.metric]
 const metricNumber = (value, cfg) => `<span class="sport-num">${reportMetric(value, cfg.metric, false)}</span>${value == null ? '' :
@@ -33,29 +37,30 @@ const dateRange = list => list.length ? `${dayText(list[0].day, { month: 'short'
 export function runnerCards() {
   const cfg = settings(), report = runningReport(s.db, cfg, cutoff()), pm = performanceHistory(s.db, cfg, cutoff())
   const latest = report.trend.findLast(p => p.value != null), week = report.weeks.at(-1)
+  const from = range('runRange') ? dayNumber(cutoff()) - range('runRange') : -Infinity, recent = p => p.t >= from
+  const shown = { ...report, visible: report.visible.filter(recent), trend: report.trend.filter(recent) }
+  const used = report.used.filter(recent)
+  const rows = range('formRange') ? pm.rows.slice(-range('formRange')) : pm.rows
   return `<div class="columns runner-cards">
-    <article class="panel">${cap('Running fitness', link('running', 'Full report'))}
+    <article class="panel">${cap('Running fitness', report.visible.length ? rangeButtons('runRange') : '')}
     ${report.visible.length ? `<div class="runner-metric"><div><span>${metricLabel(cfg)}</span>
       <div>${metricNumber(latest?.value, cfg)}</div></div>
       <div><span>Week to date</span><div><b class="sport-num">${fmt(convert(week?.value, 'mi'))}</b><small>${unitLabel('mi')}</small></div></div></div>
-      ${queuePlot('Running fitness over time', w => scatterPlot(report, cfg, w, false, true))}
-      <small>${fmt(report.used.length)} trend runs · ${dateRange(report.used)}</small>` :
+      ${shown.visible.length ? queuePlot('Running fitness over time', w => scatterPlot(shown, cfg, w, false, true)) :
+        '<p class="no-plot">No runs with a fitness reading in this range.</p>'}
+      <div class="row card-foot"><small>${fmt(used.length)} trend runs · ${used.length ? dateRange(used) : spanText('runRange')}</small>${link('running', 'Full report')}</div>` :
       `<div class="empty"><b>${week ? `${fmt(convert(week.value, 'mi'))} ${unitLabel('mi')} this week` : 'Your running report'}</b>
         <p>Use recorded runs with heart rate for pace, efficiency and cardiac drift.</p>${link('running', 'View running fitness')}</div>`}</article>
-    <article class="panel">${cap('Fitness & form', link('fitness', 'View chart'))}
+    <article class="panel">${cap('Fitness & form', pm.counted ? rangeButtons('formRange') : '')}
       ${pm.counted ? `${loadStats(pm.latest)}
-        ${queuePlot('Fitness, fatigue and form', w => loadPlot(pm.rows.slice(-90), pm.events, w, true))}
-        <small>Last 90 days · ${cfg.ctl}d fitness / ${cfg.atl}d fatigue</small>` :
+        ${queuePlot('Fitness, fatigue and form', w => loadPlot(rows, pm.events, w, true))}
+        <div class="row card-foot"><small>${spanText('formRange')} · ${cfg.ctl}d fitness / ${cfg.atl}d fatigue</small>${link('fitness', 'View chart')}</div>` :
         blank('activity', 'Training balance', 'See long-term fitness, fatigue and form from your workout history.', link('fitness', 'Open chart'))}
     </article></div>`
 }
 
-function toolbar() {
-  return `<div class="report-toolbar row"><div class="tabs">
-    ${[['running', 'Running'], ['races', 'Race predictor'], ['fitness', 'Fitness & form'], ['charts', 'Custom charts']].map(([page, title]) =>
-      `<a href="#${page}" class="${s.page === page ? 'selected' : ''}">${title}</a>`).join('')}</div>
-    <div class="actions">${button('run-import', 'History', 'upload', 'btn compact')}${button('run-config', 'Settings', 'settings', 'btn compact')}</div></div>`
-}
+const toolbar = tabs => `<div class="report-toolbar row">${tabs}
+  <div class="actions">${button('run-import', 'History', 'upload', 'btn compact')}${button('run-config', 'Settings', 'settings', 'btn compact')}</div></div>`
 function metricControls(cfg) {
   return `<div class="panel report-controls">
     <div class="metric-tabs">${Object.entries(metricNames).map(([id, name]) =>
@@ -115,7 +120,7 @@ function methodology(report) {
     <p>Stream runs with time-weighted speed CV above 16% are uneven. With 12 comparable runs, unusually high or low adjusted speed per heartbeat above 86 bpm is flagged outside 4.5 scaled median absolute deviations. Supplied report flags take precedence.</p>
     <p>Fixed-HR pace rescales adjusted speed by (target − H₀) / (run HR − H₀). H₀ defaults to 86 bpm, not your resting HR. ${report.fit ? `Your outdoor fit has an intercept of ${fmt(report.fit.intercept)} bpm.` : 'At least 8 outdoor efforts at varying speeds are needed for an intercept.'} Heartbeats per mile uses HR × adjusted seconds per mile / 60. Efficiency is adjusted yards per minute divided by HR.</p>
     <p>The trend samples weekly, using ±21 days and at least 4 runs. Windows widen in one-week increments to ±70 days, then break. Drift uses ±28 to ±63 days and 3 runs. Wider windows are dashed. The first and last tiles compare 90 calendar days anchored to eligible runs. Seasons are the four half-years ending with the selected date.</p>
-    <p>Of ${report.all.length} runs, ${report.noData} lack qualifying speed/HR data and ${report.noMiles} lack distance. ${report.all.filter(r => r.basis === 'report').length} use preprocessed report data. See README for assumptions, sources and import formats.</p>
+    <p>Of ${report.all.length} runs, ${report.noData} lack qualifying speed/HR data and ${report.noMiles} lack distance. ${report.all.filter(r => r.basis === 'report').length} use preprocessed report data. See docs/methods.md for assumptions, sources and import formats.</p>
     </details></article>`
 }
 function months(report, cfg) {
@@ -128,7 +133,7 @@ function months(report, cfg) {
 export function running() {
   const cfg = settings(), report = runningReport(s.db, cfg, cutoff())
   const peak = report.weeks.reduce((max, point) => !max || point.value > max.value ? point : max, null)
-  return `${toolbar()}${forecastCard()}${metricControls(cfg)}${summaryCards(report, cfg)}
+  return `${toolbar(pageTabs('running'))}${metricControls(cfg)}${summaryCards(report, cfg)}
     <article class="panel report-panel">${cap('Running fitness over time', pill(`${report.used.length} of ${report.all.length} runs`))}
     <p>${metricLabel(cfg)} · ${dateRange(report.all)} · Up is fitter</p>${runKey()}
     ${report.visible.length ? queuePlot('Fitness scatter and rolling median', w => scatterPlot(report, cfg, w)) : noRuns()}
@@ -168,7 +173,7 @@ export function predictor() {
   const comparison = [['coros', 'COROS'], ['strava', 'Strava']].map(([k, name]) => ({ name, ...raceComparison(p.errors, k) }))
   const scores = raceComparison(p.errors, 'seconds')
   const results = [...p.results].reverse()
-  return `${toolbar()}${forecastCard(true)}
+  return `${toolbar(pageTabs('running'))}${forecastCard(true)}
     <article class="panel stack">${cap('How predictions work', pill('On this device'))}
       <p>Recent races matter most, especially at a similar distance. OpenHealth learns how much you slow down over longer races, starting with the Riegel time–distance formula. It checks that estimate against your best continuous efforts and steady pace at a comparable heart rate.</p>
       <p>For longer races, weekly distance, your longest run and late-run heart rate drift help temper optimistic estimates. Previous prediction errors can correct the next forecast. Sleep and recovery affect the displayed range, not the target pace.</p>
@@ -248,7 +253,9 @@ function zones(pm, cfg) {
 export function fitness() {
   const cfg = settings(), pm = performanceHistory(s.db, cfg, cutoff())
   const rows = range() ? pm.rows.slice(-range()) : pm.rows
-  return `${toolbar()}<article class="panel report-panel">
+  const head = toolbar(group('fitness', [['balance', 'Fitness & form'], ['load', 'Load & volume']]))
+  if (s.tabs.fitness === 'load') return head + loadGraphs()
+  return `${head}<article class="panel report-panel">
     <div class="row">${cap('Performance management')}${rangeButtons()}</div>
     <div class="form-row">${select('model', 'Training load model', models, cfg.model, 'data-change="load-model"')}
       ${select('discipline', 'Activities', sportOptions, cfg.discipline, 'data-change="load-model"')}</div>
@@ -285,7 +292,7 @@ export function charts() {
     points: m.points.map(p => ({ ...p, value: convert(p.value, m.unit) })) }))
   if (range()) for (const metric of series) metric.points = metric.points.filter(p => p.t > dayNumber(end) - range())
   const saved = items('custom_chart')
-  return `${toolbar()}<article class="panel report-panel">${cap('Build a custom chart', pill(`${catalogue.length} metrics`, 'blue'))}
+  return `<div class="report-toolbar row">${pageTabs('trends')}</div><article class="panel report-panel">${cap('Build a custom chart', pill(`${catalogue.length} metrics`, 'blue'))}
     <p>Choose up to four measurements. Each line has its own scale, with a shared date cursor. Missing measurements are left blank.</p>
     <div class="grid series-fields">${chooseSeries(ids)}</div>
     <div class="row">${rangeButtons()}${button('save-chart', 'Save chart', 'plus', 'btn compact')}</div>
@@ -307,7 +314,10 @@ changes['chart-series'] = () => {
   s.chartIds = [...new Set([...document.querySelectorAll('.series-fields select')].map(el => el.value).filter(Boolean))]
   s.render()
 }
-actions['pm-range'] = n => { s.filters.loadRange = Number(n); s.render() }
+actions['pm-range'] = value => {
+  const [key, days] = value.split(' ')
+  s.filters[key] = Number(days); s.render()
+}
 actions['open-chart'] = id => { s.chartIds = items('custom_chart').find(i => i.id === id).series; s.render() }
 actions['save-chart'] = () => {
   if (!owner()) return

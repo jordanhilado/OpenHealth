@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from statistics import fmean, median, stdev
 
-from .model import DAILY, PANEL, Problem, integer, text, valid_day
+from .model import DAILY, PANEL, Problem, integer, retired, text, valid_day
 
 
 def pheno_age(p):
@@ -160,6 +160,8 @@ def summarize(rows, profile):
     # A single source supplies each daily field. Never sum overlapping device totals.
     for row in sorted(rows, key=lambda r: ("gap_mps" in r, "power20" in r, bool(r.get("trace")),
                                            priority(r["source"]), r.get("updated", "")), reverse=True):
+        if retired(row):
+            continue
         row = row.copy()
         kind, day = row["kind"], row["day"]
         if kind == "daily":
@@ -192,6 +194,8 @@ def summarize(rows, profile):
         else:
             if kind == "panel":
                 row["pheno_age"] = pheno_age(row)
+            elif kind == "journal":  # entries from older versions carry fields that are no longer read
+                row = {k: row[k] for k in ("id", "kind", "day", "source", "updated", "file", "mood", "note") if k in row}
             other.append(row)
     for day, sessions in activities.items():
         target = days.setdefault(day, {"day": day, "sources": {}})
@@ -215,22 +219,11 @@ def summarize(rows, profile):
 
 
 def personal_days(days, items):
-    """Join private lifestyle logs for the owner only, never for personal API clients."""
+    """Join the journal's mood for the owner only, never for personal API clients."""
     merged = {d["day"]: d.copy() for d in days}
     for i in items:
-        if i["kind"] == "journal":
-            fields = {key: i[key] for key in ("mood", "water", "caffeine", "sunlight", "screen") if key in i}
-            if "energy" in i:
-                fields["felt_energy"] = i["energy"]
-        elif i["kind"] == "meal" and not i["planned"]:
-            fields = {key if key != "kcal" else "food_kcal": i[key]
-                      for key in ("kcal", "protein", "carbs", "fat", "fiber") if key in i}
-        else:
-            continue
-        if fields:
-            day = merged.setdefault(i["day"], {"day": i["day"], "sources": {}, "baseline": {}})
-            for key, value in fields.items():
-                day[key] = day.get(key, 0) + value if i["kind"] == "meal" else value
+        if i["kind"] == "journal" and "mood" in i:
+            merged.setdefault(i["day"], {"day": i["day"], "sources": {}, "baseline": {}})["mood"] = i["mood"]
     return [merged[k] for k in sorted(merged)]
 
 
@@ -244,10 +237,7 @@ METRICS = {
     "respiration": ("Breathing rate", "/min"), "weight": ("Weight", "kg"),
     "glucose": ("Blood glucose", "mg/dL"), "kcal": ("Active energy", "kcal"),
     "sleep_score": ("Sleep score", "%"), "deep": ("Deep sleep", "min"), "rem": ("REM", "min"),
-    "mood": ("Mood", "/5"), "water": ("Water", "ml"), "caffeine": ("Caffeine", "mg"),
-    "sunlight": ("Sunlight", "min"), "screen": ("Screen time", "min"), "felt_energy": ("Reported energy", "/5"),
-    "food_kcal": ("Logged food", "kcal"), "protein": ("Protein", "g"), "carbs": ("Carbohydrate", "g"),
-    "fat": ("Fat", "g"), "fiber": ("Fiber", "g"),
+    "mood": ("Mood", "/5"),
 }
 
 
@@ -287,14 +277,13 @@ def local_answer(question, days, items, focus):
     q = question.lower()
     stats = statistics(days)
     aliases = {"rhr": ("resting",), "hr": ("heart rate",), "training": ("fitness", "workout", "running"),
-               "workout_km": ("distance",), "effort_load": ("load",), "spo2": ("oxygen",),
-               "food_kcal": ("calories", "meal", "nutrition"), "felt_energy": ("reported energy",)}
+               "workout_km": ("distance",), "effort_load": ("load",), "spo2": ("oxygen",), "kcal": ("calories",)}
     keys = [k for k in METRICS if re.search(rf"\b{re.escape(k)}\b", q)
             or any(a in q for a in aliases.get(k, ()))]
     if "rhr" in keys and "hr" in keys:
         keys.remove("hr")
     if any(term in q for term in ("summary", "report", "summarize my week", "summarize my month")):
-        keys = [k for k in ("recovery", "sleep", "hrv", "steps", "training", "food_kcal", "mood") if k in stats]
+        keys = [k for k in ("recovery", "sleep", "hrv", "steps", "training", "mood") if k in stats]
     if not keys:
         keys = [k for k in ("recovery", "sleep", "hrv", "steps", "training") if k in stats][:3]
     result = [f'{days[0]["day"]} to {days[-1]["day"]} | {len(days)} days with data' if days else
@@ -320,13 +309,6 @@ def local_answer(question, days, items, focus):
             result.append(f'{sum(i["done"] for i in scheduled)} of {len(scheduled)} planned sessions marked complete.')
         if focus:
             result.append(f"Your focus: {focus}")
-    if any(s in q for s in ("nutrition", "protein", "meal", "food", "calories")):
-        meals = [i for i in items if i["kind"] == "meal" and not i["planned"]]
-        if meals:
-            result.append(f'{len(meals)} meals logged, totaling {sum(i["kcal"] for i in meals):g} kcal '
-                          f'and {sum(i.get("protein", 0) for i in meals):g} g of recorded protein.')
-        else:
-            result.append("No meals logged for this range.")
     return "\n\n".join(result)
 
 

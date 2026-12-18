@@ -12,7 +12,6 @@ export const icons = {
   sleep: 'M20.8 14.1A9.1 9.1 0 0 1 9.9 3.2a9.1 9.1 0 1 0 10.9 10.9ZM17 2v6m-3-3h6m1 3v3m-1.5-1.5h3',
   bolt: 'm14 2-11 12h8l-1 8 11-13h-8z',
   age: 'M5 2c0 6 3 8 7 10s7 4 7 10M19 2c0 6-3 8-7 10s-7 4-7 10M6 5h12M8 8h8m-8 8h8M6 19h12',
-  nutrition: 'M13 8c1-4 3-6 7-6-1 4-3 5-7 6ZM12 9c-1-3-2-4-5-5M12 10C3 4 0 13 6 20c2 3 4 1 6 1s4 2 6-1c6-7 3-16-6-10Z',
   journal: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v18m4-13h4m-4 4h3',
   records: 'M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10L13 3Zm0 0v7h7m-11 5h6m-3-3v6',
   coach: 'M10 4c0 6-2 8-8 9 6 1 8 3 8 9 1-6 3-8 9-9-6-1-8-3-9-9ZM19 2v6m-3-3h6',
@@ -30,8 +29,6 @@ export const icons = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   upload: 'M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v6m0-10v.5',
-  weather: 'M5.5 15a5 5 0 1 1 8.6-5.1M9 2V1m-7 9H1m2-6 1 1m11 0 1-1M7 20h11a4 4 0 1 0-1-7.8 5 5 0 0 0-9.7 1.5A3.2 3.2 0 0 0 7 20Z',
-  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   walk: 'M5 14c-3-2-2-9 1-11 3-2 6 2 5 6l-1 6-5-1Zm0 3 5 1c0 5-6 4-5-1Zm10 1-1-6q0-6 3-5c4 0 6 11 2 11h-4Zm0 3h4',
   run: 'M18 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM6 9l4-2 4 1-4 7-4 3H2m11-9 3 4h5m-10 1 5 3-2 5',
   bike: 'M10 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm12 0a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM6 16l5-8h4l3 8M9 5h4M8 8l4 8h-2m5-8-1-4h3',
@@ -57,6 +54,7 @@ export const button = (act, label, glyph = '', cls = 'btn', val = '') =>
   `<button type="button" class="${cls}" ${action(act, val)}>${glyph ? icon(glyph, 17) : ''}${esc(label)}</button>`
 export const small = (act, title, glyph, value = '') =>
   `<button type="button" class="icon-btn" title="${esc(title)}" aria-label="${esc(title)}" ${action(act, value)}>${icon(glyph, 18)}</button>`
+export const moods = ['Awful', 'Low', 'Okay', 'Good', 'Great']
 export const link = (page, label) => `<a class="text-link" href="#${page}">${esc(label)}${icon('right', 15)}</a>`
 export const cap = (title, controls = '') => `<header class="section-title"><h2>${esc(title)}</h2>${controls}</header>`
 export const blank = (glyph, title, desc = '', cta = '') => `<div class="empty">${badge(glyph)}<h3>${esc(title)}</h3><p>${esc(desc)}</p>${cta}</div>`
@@ -97,7 +95,7 @@ changes['ai-select'] = el => {
 const MI = 1.609344
 const CONVERT = {
   km: ['mi', 1 / MI, 'km', 1], m: ['ft', 3.28084, 'm', 1], kg: ['lb', 2.2046226, 'kg', 1],
-  ml: ['fl oz', 1 / 29.57353, 'ml', 1], cm: ['in', 1 / 2.54, 'cm', 1], 'km/h': ['mph', 1 / MI, 'km/h', 1], 'm/s': ['mph', 2.2369363, 'km/h', 3.6],
+  cm: ['in', 1 / 2.54, 'cm', 1], 'km/h': ['mph', 1 / MI, 'km/h', 1], 'm/s': ['mph', 2.2369363, 'km/h', 3.6],
   '°C': ['°F', 1.8, '°C', 1, 32], mi: ['mi', 1, 'km', MI], 's/mi': ['s/mi', 1, 's/km', 1 / MI],
   's/km': ['s/mi', MI, 's/km', 1], 'beats/mi': ['beats/mi', 1, 'beats/km', 1 / MI],
   'yd/min/bpm': ['yd/min/bpm', 1, 'm/min/bpm', 0.9144],
@@ -223,6 +221,14 @@ export const rangeData = (length = s.range, end = s.day) => {
     return all.get(day) || { day }
   })
 }
+// Pages that open as tabs of another page. The sidebar and the page title show the parent.
+export const nested = {
+  running: [['running', 'Fitness report'], ['races', 'Race predictor']],
+  trends: [['trends', 'History'], ['charts', 'Custom charts']],
+}
+export const parentPage = page => Object.keys(nested).find(key => nested[key].some(([id]) => id === page)) || page
+export const pageTabs = parent => `<div class="tabs">${nested[parent].map(([page, label]) =>
+  `<a href="#${page}" class="${s.page === page ? 'selected' : ''}">${esc(label)}</a>`).join('')}</div>`
 export const group = (page, opts) => `<div class="tabs">${opts.map(([id, label], i) =>
   `<button class="${(s.tabs[page] ?? opts[0][0]) === id ? 'selected' : ''}" ${action('tab', `${page}:${id}`)}>${esc(label)}</button>`).join('')}</div>`
 export const original = row => row.file ? `<a class="text-link" href="/api/files/${esc(row.file)}" download>${icon('download', 15)} Original</a>` : ''

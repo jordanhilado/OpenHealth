@@ -69,7 +69,7 @@ class MobileWebKit(unittest.TestCase):
 
     def test_routes(self):
         routes = ("overview", "running", "races", "fitness", "charts", "trends", "activities", "sleep", "training",
-                  "nutrition", "journal", "records", "records/age", "weather", "coach", "sources", "settings")
+                  "journal", "records", "records/age", "coach", "sources", "settings")
         for w, h in ((402, 874), (874, 402), (320, 568), (390, 844), (430, 932), (768, 1024)):
             self.page.set_viewport_size({"width": w, "height": h})
             for route in routes:
@@ -95,7 +95,9 @@ class MobileWebKit(unittest.TestCase):
         self.assertEqual(p.locator(".history-averages > div").count(), 3)
         self.check_width(p)
         p.locator('.mobile-nav [data-action=menu]').tap()
-        p.locator('dialog a[href="#races"]').tap()
+        self.assertEqual(p.locator("dialog .all-nav h4").all_text_contents(), ["Training", "Health"])
+        p.locator('dialog a[href="#running"]').tap()
+        p.locator('.tabs a[href="#races"]').tap()
         p.locator(".races .finish").first.wait_for()
         self.assertEqual(p.locator(".finish").count(), 4)
         p.locator('button[data-action=setup]:visible').first.tap()
@@ -115,7 +117,7 @@ class MobileWebKit(unittest.TestCase):
         p.goto(self.origin + "/#races")
         self.assertEqual(p.locator(".finish strong").first.inner_text(), "23:45")
         for route, action in (("running", "run-config"), ("settings", "provider"), ("training", "make-plan"),
-                              ("sources", "import"), ("nutrition", "entry"), ("journal", "entry"), ("records", "entry")):
+                              ("sources", "import"), ("records", "entry")):
             with self.subTest(dialog=action, route=route):
                 p.goto(self.origin + "/#" + route)
                 p.locator(f".{route} button[data-action={action}]").first.tap()
@@ -124,4 +126,12 @@ class MobileWebKit(unittest.TestCase):
                 self.assertEqual(p.locator('dialog input:visible, dialog select:visible').evaluate_all(
                     "els=>els.filter(e=>parseFloat(getComputedStyle(e).fontSize)<16).length"), 0)
                 p.locator("dialog .modal-head button").tap()
+        p.goto(self.origin + "/#journal")
+        p.locator('.moods label').nth(3).tap()
+        p.locator('.journal textarea').fill("Slow morning.\nBetter after a walk.")
+        p.locator('.journal form button[type=submit]').tap()
+        self.assertIn("Better after a walk.", p.locator(".journal .line-item .prose").first.inner_text())
+        self.assertEqual(p.locator(".journal .line-item .pill").first.inner_text(), "Good")
+        self.assertTrue(p.locator('.moods input').nth(3).is_checked())
+        self.check_width(p)
         self.assertEqual(self.errors, [])

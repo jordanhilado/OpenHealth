@@ -55,11 +55,9 @@ def sample(end):
             add(i, "activity", sport=sport, title=title, duration=minutes, time="07:15:00" if i % 7 != 3 else "14:30:00",
                 avg_hr=hr, kcal=round(minutes * 9.7), effort=6 if i % 7 != 6 else 2, **extra)
         if i < 14 and i != 2:
-            add(i, "journal", mood=4, energy=4, water=1800 + i * 45, sunlight=35, caffeine=90,
-                habits="Walk, Reading", note="Clear head after the morning session." if not i else "Steady day.")
-    add(0, "meal", title="Oatmeal, blueberries & almonds", slot="Breakfast", kcal=428, protein=17, carbs=63, fat=12, planned=False)
-    add(0, "meal", title="Chicken and avocado bowl", slot="Lunch", kcal=624, protein=45, carbs=66, fat=20, planned=False)
-    add(0, "meal", title="Lemon salmon with rice", slot="Dinner", kcal=560, protein=41, carbs=60, fat=17, planned=True)
+            add(i, "journal", mood=(4, 3, 5, 4, 2, 4, 3)[i % 7], note=(
+                "Clear head after the morning session.", "Tired after a short night. Kept the day simple.",
+                "Good long run and an easy evening.", "Steady day.")[i % 4])
     steps = [{"label": "Warm-up", "minutes": 5}, {"label": "Easy pace", "minutes": 25},
              {"label": "Cool down", "minutes": 5}]
     add(7, "routine", title="Easy aerobic run", sport="Running", blocks=steps)

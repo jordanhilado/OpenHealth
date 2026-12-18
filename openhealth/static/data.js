@@ -148,7 +148,7 @@ actions['import-guide'] = () => modal('Import guide', `<div class="stack">
 ${s.db.today},8400,452,62,52,31,98</pre>
   <pre>kind,day,title,value,unit,low,high
 lab,${s.db.today},Ferritin,63,ng/mL,20,150</pre>
-  <p>Also accepts clinical FHIR JSON, or the Personal API’s daily/workout JSON. See README for the full schema.</p>
+  <p>Also accepts clinical FHIR JSON, or the Personal API’s daily/workout JSON. See docs/data.md for the full schema.</p>
   ${button('import', 'Import files', 'upload', 'btn primary')}</div>`)
 actions.import = () => {
   if (!owner()) return
@@ -254,7 +254,7 @@ export function settings() {
       <h3 class="full group-title">Goals</h3>
       ${durationField('sleep_goal', 'Sleep goal', p.sleep_goal)}
       ${field('step_goal', 'Step goal', 'number', p.step_goal, 'min="100" required')}
-      ${select('diet', 'Meal preference', ['Any', 'Vegetarian', 'Vegan'], p.diet)}
+      ${field('kcal_goal', 'Active calorie goal (kcal)', 'number', p.kcal_goal, 'min="50" max="20000" required')}
       ${area('focus', 'Current goal', p.focus, 'maxlength="500"')}
       <h3 class="full group-title">Display</h3>
       ${select('units', 'Units', UNIT_CHOICES, p.units || 'us')}
@@ -270,12 +270,12 @@ export function settings() {
       <footer>${submit('Save settings', 'check')}</footer>
     </form></article>
     <article class="panel stack">${cap('AI provider', button('provider', c.ai ? 'Change provider' : 'Connect AI', 'coach', 'btn compact'))}
-      <p>${c.ai ? `${esc(c.provider_name)} · <b>${esc(c.model)}</b>` : 'Use local statistics alone, or connect Claude, Ollama or another model for coaching, meal estimates and personalized planning.'}</p>
+      <p>${c.ai ? `${esc(c.provider_name)} · <b>${esc(c.model)}</b>` : 'Use local statistics alone, or connect Claude, Ollama or another model for coaching and personalized planning.'}</p>
       ${c.provider_error ? tip(esc(c.provider_error)) : ''}
       <small>Race forecasts, health charts and scores run locally. Cloud model requests require your permission. Dictation uses a separate speech service or your iPhone keyboard.</small>
     </article>
     <article class="panel stack">${cap('Privacy & integrations')}
-    ${[['Whisper · dictation', c.voice], ['Web services · COROS, weather, research', c.online]].map(([name, on]) =>
+    ${[['Whisper · dictation', c.voice], ['Web services · COROS, research', c.online]].map(([name, on]) =>
       `<div class="row"><span>${name}</span>${pill(s.db.demo ? 'Demo' : on ? 'Enabled' : 'Off', on ? 'teal' : 'neutral')}</div>`).join('')}
     <p>No tracking scripts or cloud account. Optional endpoints are controlled on the server. Keep the database on an encrypted volume and use HTTPS on other devices.</p>
     <div class="row">${button('export', 'Back up vault', 'download')}${button('clients', 'App tokens', 'code')}</div></article>
@@ -338,7 +338,7 @@ actions.erase = () => {
 }
 forms.erase = async data => {
   const r = await api('erase', data)
-  close(); s.filters = {}; s.forecast = null; s.city = ''
+  close(); s.filters = {}
   await s.reload()
   toast(r.revoked ? 'Health data erased' : 'Erased locally. Revoke access in COROS too.')
 }

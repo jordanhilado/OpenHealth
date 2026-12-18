@@ -53,9 +53,9 @@ def today(profile):
 RUNNER = {"model": "auto", "discipline": "all", "ctl": 42, "atl": 7, "rest": 55, "threshold_hr": 170,
           "threshold_pace": 480, "run_ftp": None, "bike_ftp": None, "target": 150, "baseline": 86,
           "metric": "pace", "include_treadmill": False, "show_excluded": False}
-DEFAULTS = {"name": "", "timezone": "UTC", "birth_date": "", "sleep_goal": 480, "step_goal": 10000,
-            "units": "us", "focus": "", "diet": "Any", "sync_minutes": 30, "checkin_time": "",
-            "runner": RUNNER, "auto_fit": False, "sleep_samples": False, "theme": "system"}
+DEFAULTS = {"name": "", "timezone": "UTC", "birth_date": "", "sleep_goal": 480, "step_goal": 10000, "kcal_goal": 1000,
+            "units": "us", "focus": "", "sync_minutes": 30, "runner": RUNNER, "auto_fit": False,
+            "sleep_samples": False, "theme": "system"}
 
 
 def runner_settings(values):
@@ -86,8 +86,8 @@ def profile(data):
         ZoneInfo(p["timezone"])
     except (ValueError, ZoneInfoNotFoundError):
         raise Problem("Use a time zone name such as America/Los_Angeles.") from None
-    if p["units"] not in ("metric", "us") or p["diet"] not in ("Any", "Vegetarian", "Vegan"):
-        raise Problem("Choose a valid unit and meal preference.")
+    if p["units"] not in ("metric", "us"):
+        raise Problem("Choose metric or imperial units.")
     if type(p["sync_minutes"]) is not int or p["sync_minutes"] not in (0, 15, 30, 60, 180):
         raise Problem("Invalid sync frequency.")
     if p["theme"] not in ("light", "dark", "system"):
@@ -97,20 +97,14 @@ def profile(data):
     birth = p["birth_date"]
     if birth != "" and valid_day(birth) >= today(p):
         raise Problem("Birth date must be in the past.")
-    reminder = p["checkin_time"]
-    if reminder:
-        try:
-            if time.fromisoformat(reminder).strftime("%H:%M") != reminder:
-                raise ValueError
-        except (ValueError, TypeError):
-            raise Problem("Choose a valid local time for check-ins.") from None
     return {"name": text(p["name"], "Name", 45), "timezone": p["timezone"],
-            "birth_date": birth, "checkin_time": reminder or "", "runner": runner_settings(p["runner"]),
+            "birth_date": birth, "runner": runner_settings(p["runner"]),
             "auto_fit": p["auto_fit"], "sleep_samples": p["sleep_samples"], "theme": p["theme"],
             "sleep_goal": integer(p["sleep_goal"], "Sleep goal in minutes", 180, 840),
             "step_goal": integer(p["step_goal"], "Daily step goal", 100, 200000),
+            "kcal_goal": integer(p["kcal_goal"], "Daily calorie goal", 50, 20000),
             "units": p["units"], "focus": text(p["focus"], "Goal", 500, False),
-            "diet": p["diet"], "sync_minutes": p["sync_minutes"]}
+            "sync_minutes": p["sync_minutes"]}
 
 
 DAILY = {
@@ -139,9 +133,6 @@ STAT_FIELDS = {"avg_speed", "max_speed", "descent", "max_power", "normalized_pow
                "anaerobic_te", "avg_temp", "max_temp", "max_cadence", "vertical_oscillation", "ground_contact",
                "step_length", "vertical_ratio", "strides", "elapsed", "moving"}
 RUN_FIELDS = {"run_type", "steady", "outlier", "race", "drift_steady", "drift_race", "gap_basis", "estimated_duration"}
-NUTRITION = {k: (0, 5000) for k in ("protein", "carbs", "fat", "fiber")} | {"kcal": (0, 50000)}
-JOURNAL = {"mood": (1, 5), "energy": (1, 5), "water": (0, 30000), "caffeine": (0, 5000),
-           "sunlight": (0, 1440), "screen": (0, 1440)}
 PANEL = {
     "age": ("Age at draw", "years", 20, 85), "albumin": ("Albumin", "g/L", 1, 100),
     "creatinine": ("Creatinine", "umol/L", 1, 5000), "glucose": ("Glucose", "mmol/L", 0.1, 100),
@@ -151,7 +142,7 @@ PANEL = {
     "wbc": ("White blood cells", "10^9/L", 0.01, 1000),
 }
 SCALARS = {
-    "daily": DAILY, "activity": ACTIVITY, "meal": NUTRITION, "journal": JOURNAL,
+    "daily": DAILY, "activity": ACTIVITY, "journal": {"mood": (1, 5)},
     "panel": {k: v[2:] for k, v in PANEL.items()},
     "lab": {k: (-1e10, 1e10) for k in ("value", "low", "high")},
     "scheduled": {"duration": ACTIVITY["duration"]}, "routine": {},
@@ -159,20 +150,28 @@ SCALARS = {
     "race_result": {"distance": (5, 42.195), "seconds": (300, 86400), "coros": (300, 86400), "strava": (300, 86400)},
 }
 STRINGS = {
-    "daily": (), "activity": ("title", "sport", "note", "coros_id"), "journal": ("note", "habits", "cycle", "goal"),
-    "meal": ("title", "slot", "note", "plan"), "lab": ("title", "unit", "note", "loinc"),
+    "daily": (), "activity": ("title", "sport", "note", "coros_id"), "journal": ("note",),
+    "lab": ("title", "unit", "note", "loinc"),
     "panel": ("note",), "record": ("title", "note"), "memory": ("title", "note"),
     "scheduled": ("title", "sport", "note", "plan"), "routine": ("title", "sport", "note"),
     "chat": ("question", "answer", "mode"), "event": ("title", "category", "note"),
     "custom_chart": ("title",), "run_week": (), "race_result": ("title",),
 }
 REQUIRED = {
-    "activity": ("sport", "duration"), "meal": ("title", "kcal"), "lab": ("title", "value", "unit"),
+    "activity": ("sport", "duration"), "lab": ("title", "value", "unit"),
     "panel": tuple(PANEL), "record": ("title",), "memory": ("title", "note"),
     "scheduled": ("title", "sport", "duration"), "routine": ("title", "sport", "blocks"),
     "chat": ("question", "answer"), "event": ("title", "category"), "run_week": ("miles",),
     "custom_chart": ("title", "series"), "race_result": ("distance", "seconds"),
 }
+
+# Older versions also stored meals and more journal fields. Those rows stay in the database and in backups;
+# they are left out when the dashboard is built and skipped by a restore.
+RETIRED = ("meal",)
+
+
+def retired(row):
+    return row["kind"] in RETIRED or (row["kind"] == "journal" and "mood" not in row and not row.get("note"))
 
 
 def block(data):
@@ -197,9 +196,9 @@ def clean(kind, data):
             out[key] = number(data[key], key, *bounds)
     for key in STRINGS[kind]:
         if data.get(key) not in (None, ""):
-            limit = {"note": 32000, "question": 2000, "answer": 16000, "title": 200, "habits": 500}
+            limit = {"note": 32000, "question": 2000, "answer": 16000, "title": 200}
             out[key] = text(data[key], key, limit.get(key, 120))
-    if kind in ("activity", "scheduled", "meal") and data.get("time"):
+    if kind in ("activity", "scheduled") and data.get("time"):
         try:
             out["time"] = time.fromisoformat(data["time"]).replace(tzinfo=None).isoformat(timespec="seconds")
         except (ValueError, TypeError):
@@ -208,15 +207,13 @@ def clean(kind, data):
         if not isinstance(data["blocks"], list) or not 1 <= len(data["blocks"]) <= 100:
             raise Problem("Include 1 to 100 workout steps.")
         out["blocks"] = [block(r) for r in data["blocks"]]
-    flags = {"scheduled": ("done", "paused"), "meal": ("planned",)}
-    for key in flags.get(kind, ()):
-        if type(data.get(key, False)) is not bool:
-            raise Problem(f"{key} must be a boolean.")
-        out[key] = data.get(key, False)
+    if kind == "scheduled":
+        for key in ("done", "paused"):
+            if type(data.get(key, False)) is not bool:
+                raise Problem(f"{key} must be a boolean.")
+            out[key] = data.get(key, False)
     if kind == "lab" and out.get("low", -math.inf) > out.get("high", math.inf):
         raise Problem("The reference range is reversed.")
-    if kind == "journal" and out.get("cycle") not in (None, "Period start", "Period", "Period end", "Spotting"):
-        raise Problem("Unknown cycle event.")
     if kind == "daily" and "steps" in out:
         out["steps"] = integer(out["steps"], "Steps", *DAILY["steps"])
     if kind == "daily" and "step_hours" in data:

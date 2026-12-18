@@ -133,24 +133,19 @@ class VaultIntegrationTests(unittest.TestCase):
         self.assertFalse(self.connect("off").json["ai"])
         self.assertEqual(self.post("ask", ask | {"consent": True}).status_code, 409)
 
-    def test_claude_vision_and_structured_weekly_plan(self):
+    def test_claude_structured_weekly_plan(self):
         self.connect()
-        meal = {"title": "Toast", "kcal": 165, "carbs": 28, "fat": 5, "protein": 6}
-        def result(obj):
-            return {"content": [{"type": "text", "text": json.dumps(obj)}]}
-        with patch("openhealth.services.request_json", return_value=result(meal)) as call:
-            res = self.c.post("/api/food", headers=self.headers, data={
-                "file": (io.BytesIO(b"sample"), "meal.jpg", "image/jpeg"), "consent": "on", "provider": "anthropic"})
-            self.assertEqual(res.json["kcal"], 165)
-            body = call.call_args.kwargs["json"]
-            self.assertEqual(body["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg")
-            self.assertFalse(body["output_config"]["format"]["schema"]["additionalProperties"])
-            call.return_value = result({"slots": [meal | {"note": "one serving"}] * 3})
-            args = {"start": "2026-05-17", "days": 1, "model": "anthropic", "consent": True}
-            preview = self.post("plan/meals", args).json
-            self.assertEqual(preview[1]["title"], "Toast")
-            self.assertEqual(self.post("plan/meals", args | {"save": True, "preview": preview}).json, preview)
-            self.assertEqual(call.call_count, 2)
+        slot = {"title": "Easy hour", "note": "Keep it relaxed", "steps": [{"label": "Jog", "share": 3}, {"label": "Walk", "share": 1}]}
+        reply = {"content": [{"type": "text", "text": json.dumps({"slots": [slot] * 2})}]}
+        with patch("openhealth.services.request_json", return_value=reply) as call:
+            args = {"start": "2026-05-17", "weeks": 2, "goal": "Run 5K", "level": "New", "days": [1, 4], "minutes": 40,
+                    "model": "anthropic", "consent": True}
+            preview = self.post("plan/training", args).json
+            self.assertEqual((len(preview), preview[1]["title"]), (4, "Easy hour"))
+            self.assertEqual([b["minutes"] for b in preview[0]["blocks"]], [.75 * preview[0]["duration"], .25 * preview[0]["duration"]])
+            self.assertFalse(call.call_args.kwargs["json"]["output_config"]["format"]["schema"]["additionalProperties"])
+            self.assertEqual(self.post("plan/training", args | {"save": True, "preview": preview}).json, preview)
+            self.assertEqual(call.call_count, 1)
 
     def test_native_gemini_and_compatible_text_routes(self):
         for name in ("openai", "gemini", "mistral", "xai", "groq", "deepseek", "openrouter", "azure", "compatible"):

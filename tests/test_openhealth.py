@@ -229,6 +229,42 @@ lab,2026-04-12,CRP,2,mg/L
         sha = self.browser.get("/api/files").json[0]["sha"]
         self.assertEqual(self.browser.get("/api/files/" + sha).data, fit_bytes())
 
+    def test_rows_from_older_versions_are_kept_but_not_shown(self):
+        old = [("meal", "m1", "2026-04-10", {"title": "Oat bowl", "kcal": 340, "protein": 12, "planned": False}),
+               ("journal", "2026-04-10", "2026-04-10", {"mood": 4, "note": "Long day", "energy": 2, "water": 1800,
+                                                         "habits": "Walk", "goal": "Rest", "cycle": "Period"}),
+               ("journal", "2026-04-09", "2026-04-09", {"water": 900, "screen": 120})]
+        with closing(store.connect(self.root.name)) as db, db:
+            for kind, external, day, body in old:
+                db.execute("INSERT INTO entries(id,day,kind,source,external,body,updated) VALUES(?,?,?,'Manual',?,?,?)",
+                           (secrets.token_hex(12), day, kind, external, store.encoded(body), store.now()))
+            saved = store.get(db, "profile") | {"diet": "Vegan", "checkin_time": "08:00"}
+            del saved["kcal_goal"]
+            store.put(db, "profile", saved)
+        data = self.state()
+        self.assertEqual(data["profile"]["kcal_goal"], 1000)
+        [entry] = data["items"]
+        self.assertEqual({k: v for k, v in entry.items() if k not in ("id", "updated")},
+                         {"kind": "journal", "day": "2026-04-10", "source": "Manual", "file": None, "mood": 4, "note": "Long day"})
+        self.assertEqual(data["lifestyle"], [{"day": "2026-04-10", "sources": {}, "baseline": {}, "mood": 4}])
+        self.assertIn("Mood: 4 /5", self.post("ask", {"question": "Summarize my week"}).json["answer"])
+        result = self.browser.get("/api/export/zip")
+        backup = result.data
+        result.close()
+        with ZipFile(io.BytesIO(backup)) as z:
+            manifest = z.read("openhealth.json").decode()
+        for kept in ("Oat bowl", '"water":900', '"cycle":"Period"'):
+            self.assertIn(kept, manifest)
+        self.assertEqual(self.browser.get("/api/export/json").status_code, 200)
+        self.assertEqual(self.post("entries", {"kind": "journal", "day": "2026-04-09", "mood": 2}).json["outcome"], "changed")
+        self.assertEqual(self.post("erase", {"password": self.credentials["password"], "confirm": "ERASE"}).status_code, 200)
+        with closing(store.connect(self.root.name)) as db:
+            self.assertEqual(portable.restore(db, io.BytesIO(backup)), 2)
+        self.assertEqual(sorted(i["kind"] for i in self.state()["items"]), ["chat", "journal"])
+        [entry] = self.browser.get("/api/entries?kind=journal").json
+        self.assertEqual((entry["mood"], entry["note"], "water" in entry), (4, "Long day", False))
+        self.assertEqual(self.browser.get("/api/entries?kind=meal").json, [])
+
     def test_schedule_and_complete_a_workout_once(self):
         plan = {"start": "2026-04-12", "weeks": 4, "goal": "Run 5K", "level": "Regular",
                 "days": [0, 2, 4], "minutes": 15}
@@ -250,16 +286,17 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertEqual(self.post("plan/delete", {"plan": scheduled["plan"]}).json["removed"], 11)
 
     def test_model_preview_is_not_regenerated_when_saved(self):
-        meal = {"title": "Oat bowl", "note": "One bowl", "protein": 12, "carbs": 45, "fat": 12, "kcal": 340}
-        data = {"start": "2026-04-12", "days": 1, "model": "ollama", "diet": "Vegan"}
+        slot = {"title": "Circuit", "note": "Rest as needed", "steps": [{"label": "Squat", "sets": 2, "reps": 10}]}
+        data = {"start": "2026-04-12", "weeks": 1, "goal": "Strength", "level": "New", "days": [0, 3], "minutes": 30,
+                "model": "ollama"}
         with patch.dict(os.environ, {"OPENHEALTH_AI_PROVIDER": "ollama"}), \
-                patch("openhealth.services.ollama", return_value=json.dumps({"slots": [meal] * 3})) as ask:
-            preview = self.post("plan/meals", data).json
-            self.assertEqual(preview[0]["title"], meal["title"])
-            saved = self.post("plan/meals", data | {"preview": preview, "save": True})
+                patch("openhealth.services.ollama", return_value=json.dumps({"slots": [slot] * 2})) as ask:
+            preview = self.post("plan/training", data).json
+            self.assertEqual(preview[0]["title"], slot["title"])
+            saved = self.post("plan/training", data | {"preview": preview, "save": True})
         ask.assert_called_once()
         self.assertEqual(saved.json, preview)
-        self.assertTrue(all(i["planned"] for i in self.state()["items"]))
+        self.assertEqual([i["blocks"] for i in self.state()["items"]], [[{"label": "Squat", "sets": 2, "reps": 10, "kg": 0}]] * 2)
 
     def test_offline_mode_and_scope_of_coach(self):
         self.post("entries", {"kind": "memory", "day": "2026-04-01", "title": "Goal", "note": "Trail preference"})
@@ -270,7 +307,6 @@ lab,2026-04-12,CRP,2,mg/L
             answer = self.post("ask", {"question": "How many steps?"}).json["answer"]
             self.assertIn("1500 steps", answer)
             self.assertEqual(self.post("research", {"query": "exercise"}).status_code, 409)
-            self.assertEqual(self.post("weather", {"city": "London"}).status_code, 409)
             self.assertEqual(self.post("coros/authorize", {"region": "eu"}).status_code, 409)
             network.assert_not_called()
         with patch.dict(os.environ, {"OPENHEALTH_AI_PROVIDER": "ollama"}), \

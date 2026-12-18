@@ -1,12 +1,12 @@
 import { $, s, actions, forms, changes, api, icon, badge, button, small, action, cap, blank, esc, field, dayField,
-  select, num, modal, close, fmt, units, distance, duration, dayText, fullDate, items, item, rangeData, shift,
+  select, num, modal, close, fmt, units, distance, duration, dayText, fullDate, items, item, rangeData,
   group, tip, pill, submit, owner, mutate, confirmDialog, rowActions, modelOption, consentField, measure, convert, unconvert,
   unitLabel, us } from './ui.js'
 import { chart, statsGrid, activityList } from './overview.js'
 
 const volume = a => (a.blocks || []).reduce((v, b) => v + (b.sets ? b.sets * b.reps * b.kg : 0), 0)
 const sports = ['Running', 'Trail running', 'Treadmill', 'Walking', 'Cycling', 'Strength', 'Swimming', 'Hiking', 'Yoga', 'Other']
-const tabs = [['calendar', 'Schedule'], ['routines', 'Routines'], ['load', 'Training load']]
+const tabs = [['calendar', 'Schedule'], ['routines', 'Routines']]
 
 export function activities() {
   const all = items('activity').filter(a => a.day <= s.day)
@@ -46,7 +46,8 @@ function blocksList(a) {
   return (a.blocks || []).map((b, n) => `<div class="row step"><span>${n + 1}. ${esc(b.label)}</span>
     <b>${b.sets ? `${b.sets} × ${b.reps} · ${b.kg ? `${fmt(convert(b.kg, 'kg'))} ${unitLabel('kg')}` : 'Bodyweight'}` : duration(b.minutes, false)}</b></div>`).join('')
 }
-function loadGraphs() {
+// Shown as a tab of Fitness & form.
+export function loadGraphs() {
   const data = rangeData(28), byDay = new Map(data.map(d => [d.day, { day: d.day }]))
   for (const a of items('activity')) {
     const d = byDay.get(a.day)
@@ -68,24 +69,14 @@ function sessionLine(i) {
 }
 export function training() {
   const tab = s.tabs.training || 'calendar'
-  const head = `<div class="row">${group('training', tabs)}${button('make-plan', 'Build plan', 'coach', 'btn primary', 'training')}</div>`
-  if (tab === 'load') return head + loadGraphs()
+  const head = `<div class="row">${group('training', tabs)}${button('make-plan', 'Build plan', 'coach', 'btn primary')}</div>`
   if (tab === 'routines') return `${head}<article class="panel">${cap('Cardio & strength routines', button('entry', 'Create routine', 'plus', 'btn compact', 'routine'))}
     <p>Build a reusable workout, schedule it or start a guided session.</p>
     ${items('routine').map(sessionLine).join('') || blank('training', 'No saved routines', 'Add timed intervals or sets and reps.')}</article>`
-  const first = shift(s.day, -(new Date(s.day).getUTCDay() + 6) % 7)
-  const week = Array.from({ length: 7 }, (_, i) => shift(first, i))
   const scheduled = items('scheduled').reverse()
   const planned = scheduled.filter(i => !i.paused)
   const plans = [...new Set(scheduled.map(i => i.plan).filter(Boolean))]
   return `${head}<article class="panel">
-    ${cap(`${dayText(first)} – ${dayText(week.at(-1))}`, `<div class="actions">${small('day', 'Previous week', 'left', shift(s.day, -7))}${small('day', 'Next week', 'right', shift(s.day, 7))}</div>`)}
-    <div class="week">${week.map(day => {
-      const sessions = planned.filter(i => i.day === day)
-      return `<button ${action('day', day)} class="${day === s.day ? 'active' : ''}">
-        <span>${dayText(day, { weekday: 'short' })}</span><b>${Number(day.slice(-2))}</b>
-        ${sessions.length ? icon(sessions.every(i => i.done) ? 'check' : 'run', 17) : '<i></i>'}</button>`
-    }).join('')}</div>
     ${cap(fullDate(s.day), button('entry', 'Schedule', 'plus', 'btn compact', 'scheduled'))}
     ${planned.filter(i => i.day === s.day).map(sessionLine).join('') || '<p>Nothing scheduled for this day.</p>'}
     </article>
@@ -103,7 +94,7 @@ export function training() {
     ${planned.filter(i => i.day > s.day && !i.done).slice(0, 6).map(sessionLine).join('') || '<p>No upcoming sessions.</p>'}</article>`
 }
 actions['remove-plan'] = plan => {
-  if (owner()) confirmDialog('Remove the remaining plan?', 'Completed sessions and logged meals will stay in your history.', 'Remove', () => mutate('plan/delete', { plan }, 'Plan removed'))
+  if (owner()) confirmDialog('Remove the remaining plan?', 'Completed sessions will stay in your history.', 'Remove', () => mutate('plan/delete', { plan }, 'Plan removed'))
 }
 actions['pause-plan'] = plan => mutate('plan/schedule', { plan, pause: true }, 'Unfinished sessions removed from the calendar until you resume.')
 actions['resume-plan'] = plan => {
@@ -116,41 +107,37 @@ forms.resume = async (data, form) => {
   s.day = data.start
   await mutate('plan/schedule', { plan: form.dataset.plan, pause: false, ...data }, 'Plan resumed')
 }
-actions['make-plan'] = kind => {
+actions['make-plan'] = () => {
   if (!owner()) return
-  const meal = kind === 'meals'
-  modal(meal ? 'Plan meals' : 'Build a training plan', `<form data-form="plan" class="stack" data-kind="${kind}">
+  modal('Build a training plan', `<form data-form="plan" class="stack">
     <div class="grid">${field('start', 'Start date', 'date', s.day, 'required')}
-    ${meal ? `${field('days', 'Days', 'number', 7, 'min="1" max="14" required')}${select('diet', 'Meal preference', ['Any', 'Vegetarian', 'Vegan'], s.db.profile.diet)}` :
-    `${field('weeks', 'Weeks', 'number', 4, 'min="1" max="16" required')}
+    ${field('weeks', 'Weeks', 'number', 4, 'min="1" max="16" required')}
     ${select('goal', 'Goal', ['Run 5K', 'Run 10K', 'Build endurance', 'Cycling', 'Strength'])}
     ${select('level', 'Experience', ['New', 'Regular', 'Experienced'])}
     ${field('minutes', 'Minutes available per session', 'number', 40, 'min="15" max="180" required')}
     <div class="full"><b>Training days</b><div class="week weekdays">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) =>
-      `<label><input type="checkbox" name="days" value="${i}" ${[0, 2, 5].includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div></div>`}
+      `<label><input type="checkbox" name="days" value="${i}" ${[0, 2, 5].includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div></div>
     </div>${s.db.capabilities.ai ? `${select('model', 'Planner', [['template', 'Offline template'], ...modelOption()], '', 'data-change="ai-select"')}
       ${field('preferences', 'Model preferences (optional)', 'text', '', 'maxlength="500"')}
       <small>When selected, ${esc(s.db.capabilities.provider_name)} receives these preferences, your goals, schedule and 28-day metrics summary. It designs one repeating week; workout durations follow the selected progression.</small>${consentField()}` : ''}
-    ${tip(meal ? 'Meal ideas with estimated macros, not a complete diet. Adjust portions and ingredients for your needs.' :
-      'A local template adapts to your goal, time and schedule. Adjust or skip sessions as needed. This does not change your watch.')}
+    ${tip('A local template adapts to your goal, time and schedule. Adjust or skip sessions as needed. This does not change your watch.')}
     <footer>${submit('Preview plan', 'calendar')}</footer></form>`)
 }
 forms.plan = async (data, form, fd) => {
-  const kind = form.dataset.kind
   data.consent = !!data.consent
-  if (kind === 'training') data.days = fd.getAll('days')
-  const list = await api(`plan/${kind}`, data)
+  data.days = fd.getAll('days')
+  const list = await api('plan/training', data)
   modal('Review plan', `<div class="stack"><p>${esc(list[0].plan)} · ${list.length} entries</p>
-    ${data.model && data.model !== 'template' ? tip('Model draft. Check every workout or meal, including quantities and allergens, before saving.') : ''}
+    ${data.model && data.model !== 'template' ? tip('Model draft. Check every workout before saving.') : ''}
     <div class="scroll">${list.map(i => `<div class="line-item"><b>${dayText(i.day)}</b>
-      <div class="grow">${esc(i.title)}<small>${esc(i.slot || i.note)}</small>
-      ${i.blocks ? `<details><summary>Steps</summary>${blocksList(i)}</details>` : `<small>${esc(i.note)} · ${fmt(i.protein)}g protein, ${fmt(i.carbs)}g carbs, ${fmt(i.fat)}g fat</small>`}</div>
-      ${i.duration ? duration(i.duration, false) : units(i.kcal, 'kcal')}</div>`).join('')}</div>
-    <footer>${button('make-plan', 'Start over', '', 'btn', kind)}${button('confirm-plan', 'Add to calendar', 'check', 'btn primary')}</footer></div>`)
+      <div class="grow">${esc(i.title)}<small>${esc(i.note)}</small>
+      <details><summary>Steps</summary>${blocksList(i)}</details></div>
+      ${duration(i.duration, false)}</div>`).join('')}</div>
+    <footer>${button('make-plan', 'Start over')}${button('confirm-plan', 'Add to calendar', 'check', 'btn primary')}</footer></div>`)
   actions['confirm-plan'] = () => {
-    s.tabs[kind === 'training' ? 'training' : 'nutrition'] = kind === 'training' ? 'calendar' : 'planned'
+    s.tabs.training = 'calendar'
     s.day = list[0].day
-    return mutate(`plan/${kind}`, { ...data, save: true, preview: list }, `${list.length} entries added`)
+    return mutate('plan/training', { ...data, save: true, preview: list }, `${list.length} entries added`)
   }
 }
 

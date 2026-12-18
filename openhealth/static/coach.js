@@ -1,5 +1,5 @@
 import { $, s, actions, forms, api, icon, badge, button, small, cap, blank, esc, field, select, area, modal,
-  fmt, fullDate, dayText, items, group, tip, pill, submit, owner, rowActions, us, shift, showError, modelOption, consentField, convert, unitLabel } from './ui.js'
+  fmt, fullDate, items, group, tip, pill, submit, owner, rowActions, shift, showError, modelOption, consentField } from './ui.js'
 
 function ask() {
   const first = [s.db.days[0]?.day, s.db.items.at(-1)?.day, s.day].filter(Boolean).sort()[0]
@@ -7,7 +7,7 @@ function ask() {
   const chat = items('chat').slice(0, s.filters.turns || 8)
   const log = items('journal', s.db.today)[0]
   const next = items('scheduled').filter(i => i.day >= s.db.today && !i.done && !i.paused).at(-1)
-  const suggestions = ['Compare HRV and sleep', 'How is my recovery?', 'Review training progress', 'Summarize my nutrition']
+  const suggestions = ['Compare HRV and sleep', 'How is my recovery?', 'Review training progress', 'How has my mood been?']
   return `<div class="coach-layout"><section class="stack"><article class="panel stack">
     ${cap('Ask about your history', pill('Local by default'))}
     <p>Local analysis calculates trends, averages and correlations for the full selected period. Choose a model for open-ended coaching.</p>
@@ -28,13 +28,13 @@ function ask() {
       ${small('delete', 'Delete conversation turn', 'trash', i.id)}</div><h3>${esc(i.question)}</h3><p class="prose">${esc(i.answer)}</p></article>`).join('')}
     ${chat.length < items('chat').length ? button('turns', 'Earlier questions', 'down') : ''}
     </section><section class="stack"><article class="panel stack">
-      ${cap('Today’s check-in', badge('journal'))}
-      <p>${log ? `Energy: ${fmt(log.energy)}/5 · Mood: ${fmt(log.mood)}/5` : 'How do you feel today? Keep a record of your energy, mood and habits.'}</p>
-      <b>${esc(log?.goal || s.db.profile.focus)}</b>${button('checkin', log ? 'Update check-in' : 'Check in', 'check')}
+      ${cap('Today’s journal', badge('journal'))}
+      <p>${log?.mood ? `Mood: ${fmt(log.mood)}/5` : 'How do you feel today? Log your mood and thoughts.'}</p>
+      <b>${esc(s.db.profile.focus)}</b>${button('journal-today', log ? 'Update entry' : 'Write entry', 'check')}
       ${next ? `<p>Next: ${esc(next.title)} on ${fullDate(next.day)}.</p>` : ''}
     </article><article class="panel stack">
-      ${cap('Planning tools')}<p>Use a local planner for structured workouts and meals you can edit.</p>
-      ${button('make-plan', 'Training plan', 'training', 'btn', 'training')}${button('make-plan', 'Meal plan', 'nutrition', 'btn', 'meals')}
+      ${cap('Planning tools')}<p>Use a local planner for structured workouts you can edit.</p>
+      ${button('make-plan', 'Training plan', 'training')}
     </article>
     <small>For personal tracking only. Verify model replies against your data. For medical questions, talk to a qualified clinician.</small>
     </section></div>`
@@ -57,7 +57,7 @@ export function coach() {
     (s.tabs.coach === 'memory' ? memory() : s.tabs.coach === 'research' ? research() : ask())
 }
 actions.turns = () => { s.filters.turns = (s.filters.turns || 8) + 12; s.render() }
-actions.checkin = () => { s.day = s.db.today; actions.entry('journal') }
+actions['journal-today'] = () => { s.day = s.db.today; actions.entry('journal') }
 actions.suggest = val => { $('#question').value = val; $('#question').focus() }
 actions.report = value => {
   const today = s.db.today, days = Number(value)
@@ -133,39 +133,3 @@ actions.record = async (_, btn) => {
   }
 }
 actions.busy = () => {}
-
-function temperature(value) {
-  return value == null ? '—' : `${fmt(us() ? value * 1.8 + 32 : value, 0)}°${us() ? 'F' : 'C'}`
-}
-function condition(code) {
-  if (code == null) return 'No reading'
-  if (code === 0) return 'Clear'
-  if (code <= 3) return ['Clear', 'Mainly clear', 'Partly cloudy', 'Overcast'][code]
-  if (code < 50) return 'Fog'
-  if (code < 60) return 'Drizzle'
-  if (code < 70) return 'Rain'
-  if (code < 80 || code === 85 || code === 86) return 'Snow'
-  if (code < 90) return 'Showers'
-  return 'Thunderstorms'
-}
-export function weather() {
-  const data = s.forecast, c = data?.current, d = data?.daily
-  return `<article class="panel stack">${cap('Live weather & forecast')}
-    <form class="form-row" data-form="weather">${field('city', 'City or postal code', 'search', s.city, 'required maxlength="100" placeholder="Seattle"')}${submit('Get forecast', 'weather')}</form>
-    ${tip('Only the city or postal code and its approximate coordinates go to Open-Meteo. Your GPS tracks and health data stay private.')}
-    </article>${data ? `<section class="panel insight"><h2>${temperature(c.temperature_2m)} · ${condition(c.weather_code)}</h2>
-    <p>${esc(data.place)}<br>Feels like ${temperature(c.apparent_temperature)} · ${fmt(c.relative_humidity_2m)}% humidity<br>${fmt(convert(c.wind_speed_10m, 'km/h'))} ${unitLabel('km/h')} wind</p>
-    <small>${esc(c.time?.replace('T', ' '))} · ${esc(data.timezone)}</small></section>
-    <article class="panel">${cap('Next seven days')}${d.time.map((day, i) => `<div class="line-item">
-      ${badge(d.weather_code[i] < 2 ? 'sun' : 'weather', d.weather_code[i] < 2 ? 'orange' : 'blue')}
-      <div class="grow"><b>${dayText(day, { weekday: 'long' })}</b><small>${condition(d.weather_code[i])} · ${fmt(d.precipitation_probability_max[i])}% precipitation</small>
-      <small>Sunrise ${esc(d.sunrise[i]?.slice(11))} · Sunset ${esc(d.sunset[i]?.slice(11))}</small></div>
-      <b>${temperature(d.temperature_2m_min[i])} / ${temperature(d.temperature_2m_max[i])}</b></div>`).join('')}</article>` : ''}
-    <small>Weather and geocoding by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · CC BY 4.0 · Location data by GeoNames.</small>`
-}
-forms.weather = async ({ city }) => {
-  if (!owner()) return
-  s.forecast = await api('weather', { city })
-  s.city = city
-  s.render()
-}

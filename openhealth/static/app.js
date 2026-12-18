@@ -1,22 +1,22 @@
-import { $, s, actions, forms, changes, icon, badge, button, small, action, dayText, esc, field, select, submit,
-  shift, modal, close, api, toast, showError, timestamp, mutate, confirmDialog, item, unconvert, UNIT_CHOICES } from './ui.js'
+import { $, s, actions, forms, changes, icon, badge, button, action, esc, field, select, submit,
+  shift, modal, close, api, toast, showError, timestamp, mutate, confirmDialog, item, unconvert, UNIT_CHOICES, parentPage } from './ui.js'
 import { overview, trends, sleep } from './overview.js'
+import { dayStrip } from './calendar.js'
 import { activities, training } from './training.js'
 import './activity.js'
-import { nutrition, journal, records } from './logs.js'
-import { coach, weather } from './coach.js'
+import { journal, records } from './logs.js'
+import { coach } from './coach.js'
 import { sources, settings } from './data.js'
 import { running, fitness, charts, predictor } from './running.js'
 import { mountPlots, resetPlots } from './plots.js'
 
 const pages = {
   overview: ['Overview', overview, 'overview'], trends: ['Trends', trends, 'trends'],
-  running: ['Running', running, 'run'], fitness: ['Fitness & form', fitness, 'trends'], charts: ['Custom charts', charts, 'activity'],
+  running: ['Running', running, 'run'], fitness: ['Fitness & form', fitness, 'bolt'], charts: ['Custom charts', charts, 'trends'],
   races: ['Race predictor', predictor, 'target'],
   activities: ['Activities', activities, 'activity'], sleep: ['Sleep', sleep, 'sleep'],
-  training: ['Training', training, 'training'], nutrition: ['Nutrition', nutrition, 'nutrition'],
-  journal: ['Journal', journal, 'journal'], records: ['Health records', records, 'records'],
-  coach: ['Coach', coach, 'coach'], weather: ['Weather', weather, 'weather'],
+  training: ['Training plan', training, 'training'], journal: ['Journal', journal, 'journal'],
+  records: ['Health records', records, 'records'], coach: ['Coach', coach, 'coach'],
   sources: ['Data sources', sources, 'sources'], settings: ['Settings', settings, 'settings'],
 }
 const brand = `<a href="#overview" class="brand"><img src="/static/mark.svg" width="32" height="32" alt="">OpenHealth</a>`
@@ -29,7 +29,13 @@ function home() {
   if (location.hash === '#records') s.tabs.records = 'lab'
   return !Object.hasOwn(pages, location.hash.slice(1)) ? 'overview' : location.hash.slice(1)
 }
-const navItem = (key, label = pages[key][0]) => `<a href="#${key}" ${key === s.page || (s.page === 'races' && key === 'running') ? 'aria-current="page"' : ''}>
+// The sidebar and the phone's More menu list the same pages in the same groups. A page that is a tab of another
+// (ui.js lists them) is reached from its parent, which stays highlighted.
+const sections = [['', ['overview', 'coach']], ['Training', ['activities', 'running', 'fitness', 'training']],
+  ['Health', ['sleep', 'trends', 'journal', 'records']], ['', ['sources', 'settings']]]
+const navGroups = () => sections.map(([title, keys], i) => `<div${i === sections.length - 1 ? ' class="bottom"' : ''}>
+  ${title ? `<h4>${title}</h4>` : ''}${keys.map(key => navItem(key)).join('')}</div>`).join('')
+const navItem = (key, label = pages[key][0]) => `<a href="#${key}" ${key === parentPage(s.page) ? 'aria-current="page"' : ''}>
   ${icon(pages[key][2])}<span>${label}</span>${key === 'sources' && s.db.connected ? '<i class="dot"></i>' : ''}</a>`
 
 function navigation() {
@@ -37,30 +43,20 @@ function navigation() {
   const initials = p.name.split(/\s+/).slice(0, 2).map(n => Array.from(n)[0]).join('').toUpperCase()
   return `<aside>
     ${brand}
-    <nav aria-label="Primary">
-      <div>${['overview', 'running', 'fitness', 'trends', 'activities', 'sleep'].map(key => navItem(key)).join('')}</div>
-      <div><h4>Plan &amp; track</h4>${['training', 'nutrition', 'journal', 'records'].map(key => navItem(key)).join('')}</div>
-      <div><h4>Explore</h4>${['coach', 'weather'].map(key => navItem(key)).join('')}</div>
-      <div class="bottom">${navItem('sources')}${navItem('settings')}</div>
-    </nav>
+    <nav aria-label="Primary">${navGroups()}</nav>
     <button class="profile" ${action(demo ? 'setup' : 'account')}>
       <span class="avatar">${esc(initials)}</span><span class="grow"><b>${esc(p.name)}</b><small>${demo ? 'Demo profile' : connected ? 'COROS connected' : 'Private vault'}</small></span>${icon('down', 16)}</button>
     </aside>
     <nav class="mobile-nav" aria-label="Quick access">${['overview', 'running'].map(key => navItem(key)).join('')}
       <button ${action('add')} aria-label="Add entry" class="mobile-add">${icon('plus', 24)}</button>
-      ${navItem('fitness', 'Fitness')}<button ${action('menu')}>${icon('menu')}More</button></nav>`
+      ${navItem('journal')}<button ${action('menu')}>${icon('menu')}More</button></nav>`
 }
 
 function header() {
-  const { demo, connected, poll, syncing, today } = s.db
-  const mainDate = s.day === today ? 'Today, ' + dayText(s.day) : dayText(s.day, { year: 'numeric', month: 'short', day: 'numeric' })
-  const date = `<div class="date-select">
-    ${small('prev', 'Previous day', 'left')}
-    <button ${action('calendar')} aria-label="Choose date: ${mainDate}">${icon('calendar', 16)}${mainDate}</button>
-    ${small('next', 'Next day', 'right')}</div>`
+  const { demo, connected, poll, syncing } = s.db
   return `<header class="page-head">
-    <div class="page-left"><h1>${pages[s.page][0]}</h1>
-    ${['overview', 'running', 'races', 'fitness', 'charts', 'activities', 'sleep', 'journal', 'nutrition', 'training', 'records'].includes(s.page) ? date : ''}</div>
+    <div class="page-left"><h1>${pages[parentPage(s.page)][0]}</h1>
+    ${['overview', 'running', 'races', 'fitness', 'charts', 'activities', 'sleep', 'journal', 'training', 'records'].includes(s.page) ? dayStrip() : ''}</div>
     <div class="page-actions">${demo ?
       `<span class="sample-label"><i></i>Demo data</span><button class="btn primary" ${action('setup')}>${s.session.configured ? 'Sign in' : 'Use my data'}${icon('arrow', 16)}</button>` :
       `${connected ? `<button class="sync-now ${syncing ? 'spin' : ''}" ${action('sync-now')} title="Last poll: ${esc(timestamp(poll?.started))}" ${syncing ? 'disabled' : ''}>${icon('sync', 17)}${syncing ? 'Syncing…' : 'Sync now'}</button>` :
@@ -74,7 +70,7 @@ function header() {
 // (style.css has the timing). And the highlight of the rail, or of the segmented control that was clicked, glides to
 // its new item. Background refreshes and touch screens render at once.
 const pointer = matchMedia('(hover: hover) and (pointer: fine)'), calm = matchMedia('(prefers-reduced-motion: reduce)')
-const segments = '.ranges, .tabs, .history-periods'
+const segments = '.ranges, .tabs, .history-periods, .days'
 let gesture = -1e4, segment = -1, named, active, pressed = false
 function touched(e) {
   gesture = performance.now()
@@ -142,7 +138,7 @@ function draw(top) {
 // that holds the clicked tabs are on both pages, so they stay still.
 function arrive(dated) {
   const held = control()?.closest('.page > *')
-  const parts = [$('main h1'), !dated && $('main .date-select'), ...$('main .page').children]
+  const parts = [$('main h1'), !dated && $('main .day-strip'), ...$('main .page').children]
   const steps = calm.matches ? { opacity: [0, 1] } : { opacity: [0, 1], transform: ['translateY(10px)', 'none'] }
   for (const el of parts) {
     if (el && el !== held) el.animate(steps, { duration: calm.matches ? 160 : 300, easing: 'cubic-bezier(.16, 1, .3, 1)' })
@@ -158,7 +154,7 @@ function render(page = false) {
   const moving = performance.now() - gesture < 700 && pointer.matches && !document.hidden && $('main')
   // Two different pages are never shown on top of each other, so only a change within a page cross-fades.
   if (!moving || page || !document.startViewTransition) {
-    const dated = Boolean($('main .date-select'))
+    const dated = Boolean($('main .day-strip'))
     draw(page)
     if (moving && page) arrive(dated)
     segment = -1
@@ -249,6 +245,18 @@ forms.setup = async data => {
   location.reload()
 }
 actions.close = close
+// A click on the backdrop closes the dialog, as its close button does. The press has to start out there too, so
+// dragging a selection out of a field and letting go beyond the edge leaves the dialog open.
+let pressedOutside = false
+const beyond = e => {
+  const box = $('#modal').getBoundingClientRect()
+  return e.target.id === 'modal' && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
+}
+$('#modal').addEventListener('pointerdown', e => { pressedOutside = beyond(e) })
+$('#modal').addEventListener('click', e => {
+  if (pressedOutside && beyond(e)) close()
+  pressedOutside = false
+})
 // The dialog fades out with its content still in it, so the content is removed once that has finished.
 $('#modal').addEventListener('close', async e => {
   const el = e.target
@@ -261,19 +269,24 @@ actions.tab = value => {
   if (page === 'records') history.replaceState(null, '', id === 'panel' ? '#records/age' : '#records')
   render()
 }
-actions.menu = () => modal('OpenHealth', `<nav class="all-nav">${Object.keys(pages).map(key => navItem(key)).join('')}</nav>
+actions.menu = () => modal('OpenHealth', `<nav class="all-nav">${navGroups()}</nav>
   <footer>${s.db.demo ? button('setup', 'Use my data', 'arrow', 'btn primary') : button('logout', 'Lock vault', 'lock')}</footer>`)
 actions.day = day => { s.day = day; close(); render() }
-actions.prev = () => actions.day(shift(s.day, -1))
-actions.next = () => actions.day(shift(s.day, 1))
-actions.calendar = () => modal('Go to date', `<form data-form="calendar" class="stack">
-  ${field('day', 'Date', 'date', s.day, 'min="1900-01-01" max="2200-12-31" required')}
-  <footer>${button('day', 'Today', '', 'btn', s.db.today)}${submit('Go to date')}</footer></form>`, 'narrow')
-forms.calendar = ({ day }) => actions.day(day)
+// On a touch screen the week has no arrows: a sideways swipe across it goes to the week after or before.
+let swipe = null
+document.addEventListener('pointerdown', e => {
+  swipe = e.pointerType !== 'mouse' && e.target.closest?.('.days') ? { x: e.clientX, y: e.clientY } : null
+})
+document.addEventListener('pointerup', e => {
+  if (!swipe) return
+  const across = e.clientX - swipe.x, down = e.clientY - swipe.y
+  swipe = null
+  if (Math.abs(across) > 44 && Math.abs(across) > Math.abs(down) * 1.5) actions.day(shift(s.day, across < 0 ? 7 : -7))
+})
 actions.add = () => {
   const entries = [
-    ['daily', 'Health metrics', 'activity'], ['activity', 'Activity', 'run'], ['meal', 'Meal', 'nutrition'],
-    ['journal', 'Check-in', 'journal'], ['lab', 'Lab result', 'lab'], ['record', 'Clinical record', 'records'],
+    ['daily', 'Health metrics', 'activity'], ['activity', 'Activity', 'run'],
+    ['journal', 'Journal entry', 'journal'], ['lab', 'Lab result', 'lab'], ['record', 'Clinical record', 'records'],
     ['scheduled', 'Schedule workout', 'calendar'], ['import', 'Import file', 'upload'], ['race-result', 'Race result', 'target'],
   ]
   modal('Log entry', `<div class="add-grid">${entries.map(([id, label, glyph]) =>

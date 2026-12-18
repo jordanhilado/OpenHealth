@@ -69,9 +69,9 @@ def initialize(folder):
 
 def get(db, key, default=None):
     row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    if row:
-        return json.loads(row[0])
-    return DEFAULTS.copy() if key == "profile" else default
+    value = json.loads(row[0]) if row else default
+    # A profile saved by an older version lacks the settings added since, so they take their defaults.
+    return DEFAULTS | (value or {}) if key == "profile" else value
 
 
 def put(db, key, obj):

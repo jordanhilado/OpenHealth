@@ -227,9 +227,7 @@ const signals = {
   energy: ['Energy bank', '%'], spo2: ['Blood oxygen', '%'], respiration: ['Breathing rate', '/min'],
   weight: ['Weight', 'kg'], vo2: ['VO₂ max', 'ml/kg/min'], glucose: ['Glucose', 'mg/dL'], exercise: ['Exercise', 'min'],
   training: ['Workout time', 'min'], workout_km: ['Workout distance', 'km'], effort_load: ['Effort load', 'AU'],
-  mood: ['Mood', '/5'], water: ['Water', 'ml'], caffeine: ['Caffeine', 'mg'], sunlight: ['Sunlight', 'min'],
-  screen: ['Screen time', 'min'], felt_energy: ['Reported energy', '/5'], food_kcal: ['Food energy', 'kcal'],
-  protein: ['Protein', 'g'], carbs: ['Carbohydrates', 'g'], fat: ['Fat', 'g'], fiber: ['Fiber', 'g'],
+  mood: ['Mood', '/5'],
   fixed: ['Pace at chosen HR', 's/mi'], beats: ['Heartbeats per distance', 'beats/mi'], efficiency: ['Efficiency factor', 'yd/min/bpm'],
   drift: ['Cardiac drift', '%'], volume: ['Strength volume', 'kg'], sets: ['Strength sets', 'sets'], reps: ['Repetitions', 'reps'],
 }

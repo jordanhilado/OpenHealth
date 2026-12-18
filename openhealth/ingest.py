@@ -288,7 +288,7 @@ def read_rows(run, payload, source, *, api=False):
             raise Problem("Expected a list of data records.")
         day = valid_day(row.get("day", row.get("date")))
         kind = row.get("kind", "activity" if "sport" in row else "daily")
-        allowed = ("daily", "activity") if api else ("daily", "activity", "lab", "panel", "record", "meal")
+        allowed = ("daily", "activity") if api else ("daily", "activity", "lab", "panel", "record")
         if kind not in allowed:
             raise Problem("Unsupported type in this import.")
         if kind in ("daily", "activity"):
