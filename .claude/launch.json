@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "openhealth",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "openhealth"],
+      "port": 8787
+    },
+    {
+      "name": "openhealth-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["OPENHEALTH_PORT=8791", "OPENHEALTH_ORIGIN=http://localhost:8791", "OPENHEALTH_DATA=.preview/demo", "OPENHEALTH_OFFLINE=1", ".venv/bin/python", "-m", "openhealth"],
+      "port": 8791
+    },
+    {
+      "name": "openhealth-first-run",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["OPENHEALTH_PORT=8793", "OPENHEALTH_ORIGIN=http://localhost:8793", "OPENHEALTH_DATA=.preview/first-run", "OPENHEALTH_OFFLINE=1", ".venv/bin/python", "-m", "openhealth"],
+      "port": 8793
+    }
+  ]
+}
