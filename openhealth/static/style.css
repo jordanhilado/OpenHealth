@@ -15,6 +15,13 @@
   --macro-protein: #4ba312; --macro-carbs: #6864e0; --macro-fat: #e0931a;
   --tip-bg: #f1f2f5; --tip-ink: #4b4e58; --warn-bg: #fdf1dc; --warn-ink: #8a5306; --error-bg: #fdecee; --error-ink: #a82338;
   --paper: var(--bg);
+  /* Depth. Cards sit above the page, tiles sit inside cards, controls are small pills on the page.
+     Every shadow in the app comes from these; dark.css swaps them for edge light and deeper shade. */
+  --sheen: none;
+  --depth-card: 0 0 0 1px #1c1d2208, 0 1px 1px #1c1d220a, 0 3px 6px -2px #1c1d220f, 0 16px 28px -18px #1c1d2238;
+  --depth-lift: 0 0 0 1px #1c1d220a, 0 2px 3px #1c1d220d, 0 8px 14px -4px #1c1d2217, 0 24px 36px -18px #1c1d2247;
+  --depth-tile: inset 0 1px 2px #1c1d2212, inset 0 0 0 1px #1c1d2208, 0 1px 0 #fff;
+  --depth-control: 0 0 0 1px #1c1d2208, 0 1px 2px #1c1d2214;
   --nav: 232px; --gap: 16px; --pad: 22px; --radius: 24px; --radius-sm: 16px;
   /* Type. Every font size and weight in the app comes from these steps; --text-md is body copy. */
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -147,7 +154,8 @@ main { width: 100%; min-width: 0; max-width: 1180px; margin: 0 auto; padding: 0 
 footer { margin-top: 6px }
 
 /* Cards */
-.panel { display: block; background: var(--surface); border-radius: var(--radius); padding: var(--pad); min-width: 0 }
+.panel { display: block; background: var(--surface) var(--sheen); border-radius: var(--radius); padding: var(--pad); min-width: 0; box-shadow: var(--depth-card) }
+.panel .panel, dialog .panel { background-image: none; box-shadow: var(--depth-tile) }
 .panel.stack { display: flex }
 .panel > .section-title { margin-bottom: 16px }
 .section-title { min-height: 27px; gap: 8px; flex-wrap: wrap }
@@ -158,6 +166,13 @@ footer { margin-top: 6px }
 .overview-grid { grid-template-columns: minmax(0, 1.55fr) minmax(350px, 1fr) }
 .tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(276px, 100%), 1fr)) }
 @media (hover: hover) { .selectable:hover, .record-tile:hover { background: var(--hover) } }
+
+/* Depth: tiles inside cards, pills on the page, and a small lift for cards that open something. */
+.record-tile, .finish, .model-facts span, .history-averages > div, .step-summary, .season-chip, .check-in, .step, .week > *, .add-grid > button, .all-nav a, .cloud-consent { box-shadow: var(--depth-tile) }
+.check-in.due, .quick-history > :is(button, a) { box-shadow: var(--depth-card) }
+.date-select, .tabs, nav [aria-current], .report-toolbar .btn, .ranges .selected { box-shadow: var(--depth-control) }
+:is(a, button).panel, .quick-history > :is(button, a) { transition: color .16s, background-color .16s, box-shadow .22s, transform .22s cubic-bezier(.2, .7, .2, 1) }
+@media (hover: hover) { :is(a, button).panel:hover, .quick-history > :is(button, a):hover { box-shadow: var(--depth-lift); transform: translateY(-1px) } }
 
 /* Score rings: a bezel and centre disc share one lit surface; progress runs in the groove between them. */
 .hero { grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr) }
@@ -276,7 +291,7 @@ a.line-item { color: var(--ink) }
 .scatter figcaption:last-child { text-align: right }
 .scatter path { stroke: var(--guide) }
 .scatter circle { fill: var(--tone) }
-.check-in.due { margin: 0; background: var(--surface) }
+.check-in.due { margin: 0; background: var(--surface) var(--sheen) }
 .check-in.due .btn { background: var(--raised) }
 .stages { display: flex; gap: 3px; height: 26px; margin: 13px 0; border-radius: 999px; overflow: hidden }
 .legend { display: flex; flex-wrap: wrap; gap: 12px 28px; color: var(--muted); font-size: var(--text-base) }
@@ -550,9 +565,9 @@ dialog.narrow { width: min(435px, calc(100vw - 30px)) }
 .quick-history { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 .quick-history > :is(button, a) {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px 9px; min-width: 0;
-  font-size: var(--text-md); font-weight: var(--w-medium); color: var(--muted); background: var(--surface); padding: 16px 16px 15px 18px; border-radius: var(--radius-sm);
+  font-size: var(--text-md); font-weight: var(--w-medium); color: var(--muted); background: var(--surface) var(--sheen); padding: 16px 16px 15px 18px; border-radius: var(--radius-sm);
 }
-@media (hover: hover) { .quick-history > :is(button, a):hover { background: var(--hover) } }
+@media (hover: hover) { .quick-history > :is(button, a):hover { background-color: var(--hover) } }
 .quick-history span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .quick-history b { grid-column: 1 / -1; grid-row: 2; color: var(--ink); font-size: var(--text-4xl); font-weight: var(--w-heavy); letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap }
 .quick-history b small { font-size: .52em; font-weight: var(--w-medium); color: var(--muted); letter-spacing: -.01em }
