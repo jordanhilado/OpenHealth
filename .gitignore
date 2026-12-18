@@ -1,0 +1,32 @@
+# Environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+node_modules/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+setup-code
+.claude/settings.local.json
+
+# Personal health data, vaults and backups
+data/
+backups/
+.preview/
+*.sqlite*
+*.db
+*.fit
+*.tcx
+*.gpx
+*.zip
+export.xml
+
+# Tool and OS files
+.impeccable/
+.DS_Store
