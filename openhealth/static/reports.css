@@ -1,0 +1,143 @@
+/* Report pages use the app-wide type scale from style.css, so body text, headings and big numbers match every other page. */
+.report-panel h2 { color: var(--ink) }
+.report-detail > summary { color: var(--ink); font-size: var(--text-xl); font-weight: var(--w-bold); line-height: 1.25; letter-spacing: -.025em }
+.sport-num { color: var(--ink); font-size: var(--text-6xl); font-weight: var(--w-heavy); line-height: 1.2; letter-spacing: -.028em; font-variant-numeric: tabular-nums }
+.sport-num + small { margin-left: 6px }
+.report-panel { display: flex; flex-direction: column; gap: 15px }
+.report-panel > .section-title { margin: 0 }
+.report-panel .section-title + p { margin-top: -9px }
+.report-shell .tabs a { padding: 8px 15px; line-height: 1.4; color: var(--muted); white-space: nowrap; font-weight: var(--w-semibold); font-size: var(--text-base); border-radius: 999px }
+.report-shell .tabs a:hover { color: var(--ink) }
+.report-shell .tabs a.selected { color: var(--on-ink); background: var(--ink) }
+.report-toolbar .btn { background: var(--surface) }
+.report-toolbar .btn:hover { background: var(--hover) }
+.report-toolbar .actions { gap: 8px }
+.report-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 26px; padding-block: 18px }
+.metric-tabs { display: flex; gap: 5px; flex-wrap: wrap }
+.metric-tabs button { padding: 8px 14px; font-size: var(--text-base); color: var(--key); font-weight: var(--w-semibold); background: var(--raised); border-radius: 999px }
+.metric-tabs button:hover { background: var(--hover) }
+.metric-tabs .selected, .metric-tabs .selected:hover { color: var(--on-ink); background: var(--ink) }
+.target-control { display: flex; align-items: center; justify-content: space-between; gap: 13px; flex: 1; white-space: nowrap; font-size: var(--text-base); color: var(--key) }
+.target-control input { min-width: 90px; min-height: 20px; padding: 0; background: transparent; accent-color: var(--ink); cursor: pointer; outline-offset: 3px }
+.target-control output { min-width: 62px; color: var(--ink); font-weight: var(--w-heavy); text-align: right; font-variant-numeric: tabular-nums }
+/* The page-wide `> * { min-width: 0 }` let this shrink under its nowrap text and spill onto the checkboxes. */
+.page .report-controls > label.target-control { min-width: max-content }
+.report-controls .chips { gap: 10px 20px }
+.report-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
+.report-stats .panel { display: grid; align-content: start; gap: 7px; padding: 19px var(--pad) }
+.report-stats .sport-num { font-size: clamp(var(--text-7xl), 3.89vw, var(--text-display)) }
+.report-stats .improved .sport-num { color: var(--brand) }
+.report-stats .panel > span, .runner-metric > div > span, .load-stats span { font-weight: var(--w-medium); color: var(--key) }
+.runner-cards .panel { display: flex; flex-direction: column }
+.runner-cards .section-title { margin-bottom: 12px }
+.runner-cards .empty { padding-block: 6px }
+.runner-cards .sport-plot { margin-block: 10px 8px }
+.runner-metric { display: flex; align-items: center; justify-content: space-between }
+.runner-metric > div > span { font-size: var(--text-base) }
+.load-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.load-stats > div { display: grid; justify-items: start; gap: 4px }
+.load-stats span, .season-chip b, .plot-key span { display: inline-flex; align-items: center; gap: 6px }
+.load-stats span { font-size: var(--text-base) }
+.load-stats i, .season-chip i, .plot-key i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none }
+.load-stats small { font-size: var(--text-2xs) }
+.sport-plot { position: relative; width: 100%; min-width: 0; border-radius: 6px; touch-action: pan-y; cursor: crosshair }
+.sport-plot text { fill: var(--axis); font-size: var(--text-xs); font-variant-numeric: tabular-nums }
+.sport-plot .guide { stroke: var(--guide); stroke-dasharray: 3 4 }
+.sport-plot .zero { stroke: var(--axis); stroke-width: 1.1 }
+.sport-plot .event-label, .sport-plot .axis-title { fill: var(--key); font-weight: var(--w-semibold); font-size: var(--text-xs); paint-order: stroke; stroke: var(--surface); stroke-width: 4px }
+.sport-plot .event-line, .sport-plot .cursor { stroke-dasharray: 4 4; stroke-width: 1.3 }
+.sport-plot .cursor { stroke: var(--ink) }
+.sport-plot .median-stroke { stroke: var(--trend-ink); stroke-width: 2.8; stroke-linecap: round }
+.plot-tooltip { position: absolute; pointer-events: none; z-index: 2; display: grid; gap: 3px; max-width: min(248px, 96%); padding: 12px 14px; color: var(--on-ink); background: var(--ink); border-radius: 14px; box-shadow: 0 6px 24px #00000030; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.38 }
+.plot-tooltip b { font-size: var(--text-base); margin-bottom: 2px }
+.plot-key, .drift-note { display: flex; align-items: center; gap: 9px 20px; flex-wrap: wrap; color: var(--key); font-size: var(--text-sm) }
+.plot-key .road { background: var(--road) }
+.plot-key .trail { background: var(--trail); border-radius: 0; clip-path: polygon(50% 0,100% 100%,0 100%); width: 11px; height: 10px }
+.plot-key .treadmill { background: var(--treadmill); border-radius: 1px }
+.plot-key .solid, .plot-key .dashed { width: 20px; height: 0; border-top: 2px solid var(--trend-ink); border-radius: 0 }
+.plot-key .dashed { border-top-style: dashed }
+.plot-key .race { border-radius: 1px; transform: rotate(45deg); background: var(--trail) }
+.plot-key .band { background: color-mix(in srgb, var(--treadmill) 28%, transparent); border-radius: 2px }
+.season-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(184px, 100%), 1fr)); gap: 12px }
+.season-chip { padding: 14px; background: var(--raised); border-radius: var(--radius-sm); display: grid; gap: 6px; min-width: 0 }
+.season-chip > div:not(.zones) { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--muted) }
+.season-chip span { font-weight: var(--w-medium); color: var(--ink) }
+.season-chip small { font-size: var(--text-sm) }
+.drift-note { justify-content: space-between; padding-top: 13px; border-top: 1px solid var(--line); font-size: var(--text-base) }
+.drift-note b { font-weight: var(--w-semibold) }
+.zones { display: flex; flex-wrap: wrap; gap: 6px }
+.zones span { display: grid; gap: 2px; background: var(--surface); padding: 7px 9px; font-size: var(--text-xs); border-radius: 10px }
+.report-detail, .report-detail summary { padding: 0 }
+.table-scroll { overflow-x: auto }
+.report-shell table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; white-space: nowrap }
+.report-shell :is(th,td) { text-align: right; padding: 11px 10px; border-bottom: 1px solid var(--line); color: var(--key) }
+.report-shell :is(th,td):first-child { text-align: left }
+.report-shell .series-fields select { text-overflow: ellipsis }
+@media (min-width:761px) and (max-height:920px) {
+  aside nav { gap: 15px }
+  aside nav > div { gap: 2px }
+  aside nav a { padding-block: 8px }
+  aside .brand { margin-block: 19px 22px }
+  aside .bottom { padding-top: 10px }
+  aside .profile { padding-block: 14px; margin-top: 10px }
+}
+@media (max-width:1100px) {
+  .runner-cards .load-stats small { display: none }
+  .report-shell .report-toolbar .tabs a { padding-inline: 10px }
+  .metric-tabs button { font-size: var(--text-sm) }
+}
+@media (max-width:900px) {
+  .runner-cards { grid-template-columns: 1fr }
+  .report-shell .series-fields { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width:640px) {
+  .report-shell .page-actions { gap: 7px }
+  .report-shell .page-actions .btn { padding: 7px 10px }
+  .report-stats { gap: 7px }
+  .report-stats .panel { padding: 13px 10px; gap: 5px; border-radius: 16px }
+  .report-stats .panel > span, .report-stats .panel small { font-size: var(--text-xs); line-height: 1.35 }
+  .report-stats .sport-num { font-size: var(--text-5xl) }
+  .report-stats .sport-num + small { margin-left: 3px; display: inline-block }
+  .report-controls { gap: 14px }
+  .metric-tabs { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr }
+  .metric-tabs button { font-size: var(--text-sm); padding: 8px 4px; text-align: center }
+  .report-shell .report-toolbar .tabs { width: 100% }
+  .report-shell .report-toolbar .tabs a { flex: 1; text-align: center; font-size: var(--text-sm); padding-inline: 6px }
+  .report-toolbar .actions { margin-left: auto }
+  .report-controls .check { font-size: var(--text-sm); gap: 4px }
+  .target-control { gap: 8px; font-size: var(--text-sm) }
+  .season-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .season-chip { padding: 10px }
+  .season-chip > div:not(.zones) { flex-wrap: wrap; gap: 4px }
+  .load-stats span { font-size: var(--text-sm); gap: 4px }
+  .load-stats small { display: none }
+  .plot-key { gap: 8px 13px }
+  .mobile-nav a { white-space: nowrap; padding-inline: 2px }
+}
+@media (max-width:410px) {
+  .report-shell .page-actions .btn .icon, .report-shell .page-head h1::before { display: none }
+  .report-shell .page-actions .sample-label { font-size: var(--text-2xs) }
+  .season-grid { grid-template-columns: minmax(0, 1fr) }
+  .report-shell .report-toolbar .tabs a { font-size: var(--text-xs) }
+}
+@media (max-width:350px) {
+  .report-stats .sport-num { font-size: var(--text-4xl) }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .report-shell .report-toolbar .tabs { width: 100%; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .report-shell .report-toolbar .tabs a { display: grid; place-items: center; padding: 8px 3px; font-size: var(--text-base) }
+  .report-shell .report-toolbar .actions { width: 100%; justify-content: flex-end }
+  .report-toolbar .icon-btn { margin-right: auto }
+  .report-shell .target-control { flex-wrap: wrap; gap: 4px 8px }
+  .page .report-controls > label.target-control { min-width: 0; flex-basis: 100% }
+  .target-control input { min-height: 44px; min-width: 0; flex: 1 0 100%; order: 3 }
+  .report-shell .report-controls .chips { gap: 0 14px }
+  .sport-plot { -webkit-user-select: none; user-select: none }
+  .report-shell .series-fields { gap: 12px }
+  .report-shell .form-row .field { flex-basis: 100% }
+  .report-shell .metric-tabs button { min-height: 48px; white-space: normal; overflow-wrap: anywhere }
+  .report-shell .load-stats { gap: 5px }
+  .report-shell .load-stats .sport-num { font-size: var(--text-5xl) }
+  .report-shell .report-stats > article { min-width: 0 }
+  .mobile-nav a { white-space: normal }
+}
