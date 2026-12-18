@@ -1,0 +1,30 @@
+services:
+  openhealth:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - health:/data
+    environment:
+      OPENHEALTH_ORIGIN: ${OPENHEALTH_ORIGIN:-http://127.0.0.1:8787}
+      OPENHEALTH_OFFLINE: ${OPENHEALTH_OFFLINE:-0}
+      OPENHEALTH_AI_PROVIDER: ${OPENHEALTH_AI_PROVIDER:-}
+      OPENHEALTH_AI_MODEL: ${OPENHEALTH_AI_MODEL:-}
+      OPENHEALTH_AI_KEY: ${OPENHEALTH_AI_KEY:-}
+      OPENHEALTH_AZURE_URL: ${OPENHEALTH_AZURE_URL:-}
+      OPENHEALTH_COMPATIBLE_URL: ${OPENHEALTH_COMPATIBLE_URL:-}
+      OPENHEALTH_OLLAMA: ${OPENHEALTH_OLLAMA:-}
+      OPENHEALTH_MODEL: ${OPENHEALTH_MODEL:-gemma3:4b}
+      OPENHEALTH_VISION_MODEL: ${OPENHEALTH_VISION_MODEL:-gemma3:4b}
+      OPENHEALTH_WHISPER: ${OPENHEALTH_WHISPER:-}
+      OPENHEALTH_WHISPER_MODEL: ${OPENHEALTH_WHISPER_MODEL:-whisper-1}
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  health:

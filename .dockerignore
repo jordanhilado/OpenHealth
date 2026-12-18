@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!openhealth/
+openhealth/**/__pycache__/
+openhealth/**/*.pyc
+openhealth/.impeccable/
