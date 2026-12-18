@@ -366,18 +366,6 @@ forms['run-config'] = async data => {
   await api('profile', { runner: cfg })
   s.runPrefs = null; close(); await s.reload(); toast('Report settings saved')
 }
-actions['run-import'] = () => {
-  modal('Bring in training history', `<div class="stack">
-    <p>Download your own records from the provider, then select the files here. No provider password is needed by OpenHealth.</p>
-    ${[
-      ['Strava', 'https://support.strava.com/en-us/articles/15401919-how-do-i-export-my-strava-data', 'Account archive with activities.csv and original activities, FIT.GZ, TCX, GPX or exported streams JSON.'],
-      ['Garmin Connect', 'https://support.garmin.com/en-US/?faq=W1TvTPW8JZ6LfJSfK512Q8', 'Export Original, or import the FIT files in the uploaded-files folder from your account export.'],
-      ['TrainingPeaks', 'https://help.trainingpeaks.com/hc/en-us/articles/204985370-Data-Export', 'Export workout files in batches of up to 12 months. Select the FIT/TCX archive or a workout summary CSV.'],
-      ['COROS', 'https://t.coros.com/', 'Training Hub → Activity List → Export Data. Connected accounts can request original FIT files below.'],
-    ].map(([name, url, guide]) => `<div><a class="text-link" href="${url}" target="_blank" rel="noreferrer">${name}${icon('upRight', 14)}</a><p>${guide}</p></div>`).join('')}
-    ${tip('CSV summaries add volume and load, not steady-stream measurements. You can also import a JSON report containing RUNS, DRIFT and WEEKS.')}
-    <footer>${s.db.connected ? button('fit-date', 'Get COROS FIT', 'watch') : ''}${button('import', 'Import files', 'upload', 'btn primary')}</footer></div>`)
-}
 actions['fit-date'] = () => {
   modal('Get COROS FIT files', `<form class="stack" data-form="fit-date">${dayField(cutoff())}
     <p>Request up to five activities from this day. COROS limits FIT downloads and links to 50 files per 24 hours.</p>

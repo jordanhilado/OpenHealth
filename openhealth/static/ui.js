@@ -40,7 +40,7 @@ export const icons = {
   mic: 'M9 6a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6',
   trash: 'M4 6h16m-11 0V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
   edit: 'm16 4 4 4L8 20l-5 1 1-5Zm0 0 2-2 4 4-2 2',
-  research: 'M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 5 6',
+  pin: 'M8 3h8l-1 8 4 4H5l4-4-1-8ZM12 15v7',
   menu: 'M3 6h18M3 12h18M3 18h18', more: 'M5 12h.1M12 12h.1M19 12h.1',
   play: 'M7 4v16l13-8Z', pause: 'M8 5v14M16 5v14',
   lab: 'M8 3h8m-6 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3m-7 12h10',
@@ -76,11 +76,11 @@ export function modelOption() {
   const c = s.db.capabilities
   return c.ai ? [[c.provider, `${c.provider_name} · ${c.model}`]] : []
 }
-export function consentField(enabled = false) {
+export function consentField(enabled = false, detail = '') {
   const c = s.db.capabilities
   if (!c.remote) return ''
   return `<label class="check cloud-consent" ${enabled ? '' : 'hidden'}><input type="checkbox" name="consent" ${enabled ? 'required' : 'disabled'}>
-    <span>Send this request to ${esc(c.provider_name)} (${esc(c.destination)}). API charges may apply.</span></label>`
+    <span>Send this request to ${esc(c.provider_name)} (${esc(c.destination)}). ${detail ? esc(detail) + ' ' : ''}API charges may apply.</span></label>`
 }
 changes['ai-select'] = el => {
   const box = $('.cloud-consent', el.form)
@@ -256,6 +256,24 @@ export function modal(title, body, cls = '') {
   $('.modal-body [autofocus]', el)?.focus()
 }
 export function close() { $('#modal').close() }
+export function bindDialog(el, cleanup) {
+  // Dragging a selection past the edge shouldn't count as clicking the backdrop.
+  let pressedOutside = false
+  const beyond = e => {
+    if (e.target !== el) return false
+    const box = el.getBoundingClientRect()
+    return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom
+  }
+  el.addEventListener('pointerdown', e => { pressedOutside = beyond(e) })
+  el.addEventListener('click', e => {
+    if (pressedOutside && beyond(e)) el.close()
+    pressedOutside = false
+  })
+  el.addEventListener('close', async () => {
+    await Promise.allSettled(el.getAnimations().map(a => a.finished))
+    if (!el.open) cleanup()
+  })
+}
 let noticeTimeout
 export function toast(message) {
   const el = $('#notice')

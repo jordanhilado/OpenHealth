@@ -6,14 +6,27 @@ This is an independent, from-scratch implementation. It does not reproduce any c
 
 | Area | What OpenHealth provides |
 | --- | --- |
-| Daily tracking | Recovery, sleep, strain, stress, energy bank, health monitor, activity details, trends, personal records, workouts and a mood journal. Five Overview rings: strain, recovery, sleep, steps and active calories against your daily goals (10,000 steps and 1,000 kcal unless changed in Settings). No Apple Watch app, proprietary widgets or smart alarm. |
+| Daily tracking | Recovery, sleep, strain, stress, energy bank, health monitor, activity details, trends, personal records, workouts and a mood journal. Overview shows rings for strain, recovery and sleep. Steps and Calories are stacked beside Biological age and fill from left to right as you approach your daily goals (10,000 steps and 1,000 active kcal unless changed in Settings). The greeting uses local readings or an optional [AI overview](setup.md#ai-overview). No Apple Watch app, proprietary widgets or smart alarm. |
 | Custom analysis | Full-history date filters, trend charts, same-day or next-day comparisons, Pearson correlations, local statistical answers and optional model chat. Long histories go to the model as summaries, not every sample. Summaries are descriptive, not causal. |
 | Journal | One entry a day: a mood from 1 to 5 and free-text thoughts. Mood can be charted against any other metric. |
-| Coaching & memory | Optional Claude, other model APIs or Ollama with recent same-provider turns, goals and selected history. Save notes and TXT/Markdown memory. Only send excerpts with the memory box checked. No lab panels or clinical attachments are included. |
-| Research | Explicit searches return references via Europe PMC with PubMed links. No background location or map requests. |
+| [Coach](#coach) | A side panel for local statistics or optional model chat, with `@` selections, saved conversations and one editable Markdown profile. |
 | Cardio & strength | Reusable timed intervals and exercises, guided sessions, scheduling, volume, effort and cardio graphs. Build multi-week plans by goal, experience, days and time; review, edit, pause, resume, complete or remove future sessions. |
 | Voice | Explicit recording in Coach goes to your configured Whisper-compatible server. Review the text before asking. No accuracy guarantee relative to iOS dictation. |
 | Health records & biological age | Structured labs, reference intervals, documents and two independent research estimates below. No claim to reproduce any commercial blended score or to predict lifespan. |
+
+### Coach
+
+Open **Coach → New chat** or the sparkle button in any page header. On wide screens the panel stays beside the page while you navigate. **Ask Coach** on a daily reading, activity or planned session attaches that data for you.
+
+- **Search history.** Ask “Which was my longest run in 2025?” or “Compare sleep and HRV over the past 30 days.” **All dates** also lets you set an inclusive range. Local stats use recorded values, not zeroes for missing days. A correlation requires at least five paired days with variation in both readings. Local replies are rule-based summaries, not general-purpose dialogue.
+- **Focus on specific data.** Type `@` or tap **@**. Search by date, metric, activity name, sport or source. Pick up to 12 records, then **Done**. Use the arrow keys and Enter to select, Shift+Enter to keep choosing, or Escape to close the picker. **Days** includes merged readings like sleep and HRV. **Other** includes journal entries, plans, races, labs, panels and document notes. **Sources** shows individual daily and activity records before merging. Those can overlap.
+- **Continue a conversation.** Selections replace date search until you remove them. Coach looks up each selection again when you send, so edits take effect. Remove a missing selection if the underlying record was deleted. The clock button and **Coach** both list conversations, pinned first. Reopen, pin, unpin, rename or delete a whole conversation there. Older single questions appear as separate chats.
+
+**One memory document.** Open `memory.md` from the panel, the Coach page or **Settings → Coach memory**. Edit the Markdown notes or download the complete document. The other sections come from your saved goals, display and training preferences, scheduled workouts, completion and pause status, and the sources and dates of data in the vault. Change those facts in Settings, Training plan or Data sources, not in a second copy. Old memory notes and Markdown uploads are combined into the notes section; any archived originals remain under Files.
+
+Coach saves explicit “Remember that …” requests and recognizes first-person statements such as “I prefer morning runs” or “I'm training for a 10K.” When you use a model, it can also select a first-person training preference from your message. Only your words are saved, never invented facts, model advice or imported text. Say “Forget …” with the same wording to remove a learned note, or edit it directly. Deleting a conversation removes notes learned only from it, not your edits, notes supported by another chat, or health records. Removing a note does not rewrite old messages.
+
+For open-ended questions, see [model setup and sharing controls](setup.md#coach-data-sharing). Coach uses indexed data, not the contents of archived uploads. Verify any advice against the original records.
 
 ### How scores work
 
@@ -73,6 +86,6 @@ If the precomputed report rows are available, import them as **JSON**, not execu
 ### Fitness & form
 
 - Full history feeds the Performance Management Chart even when viewing a shorter interval. Daily stress sums `100 × hours × relative intensity²` per activity. Auto chooses power, then running pace, HR or RPE. Explicit models skip activities missing the required inputs; the chart reports coverage. Power uses a fourth-power mean of 30-second rolling means or average watts divided by FTP. Pace uses adjusted or average speed relative to threshold. HR uses `(HR − rest) / (threshold HR − rest)` floored at zero. RPE uses effort/7. Set your own thresholds; the initial values are not personal measurements.
-- From zero, each daily [fitness (CTL)](https://help.trainingpeaks.com/hc/en-us/articles/204071884-Fitness-CTL) and fatigue (ATL) update is `previous + (load − previous) / days`, default 42 and 7 days. [Form (TSB)](https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB) uses yesterday's CTL minus yesterday's ATL. Missing days act like rest. Event annotations stay private.
+- From zero, each daily [fitness (CTL)](https://help.trainingpeaks.com/hc/en-us/articles/204071884-Fitness-CTL) and fatigue (ATL) update is `previous + (load − previous) / days`, default 42 and 7 days. [Form (TSB)](https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB) uses yesterday's CTL minus yesterday's ATL. Missing days act like rest. Event annotations stay private unless you include them in a model request.
 - eFTP = 95% of the highest continuous 20-minute mean power in the preceding 90 days including today, tracked separately for running and cycling. The best recorded effort isn't necessarily maximal. This cycling field-test approximation is especially uncertain for running. You can override both thresholds. Displayed power zones update with the active threshold.
 - **Trends → Custom charts** saves up to four synchronized series per chart from over 140 measurements and derived series, including sport splits and rolling totals. A series can be empty if your device doesn't provide it. Saved definitions always use current data.

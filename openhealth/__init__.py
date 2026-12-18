@@ -1,7 +1,9 @@
-import hashlib
+import base64
 import hmac
 import io
+import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -13,14 +15,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+import segno
 from flask import Flask, Response, g, jsonify, redirect, request, send_file, session
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import coros, ingest, insights, model, portable, providers, services, store
+from . import backups, coach, connectors, coros, ingest, insights, model, overview, portable, providers, services, store
 from .model import Problem, integer, text, valid_day
 from .sample import sample
+from .store import digest, rows
 
+__version__ = "0.1.0"
 MIB = 1024**2
 
 
@@ -44,28 +49,41 @@ def password(value):
     return value
 
 
-def rows(db, *, traces=False):
-    result = []
-    for r in db.execute("SELECT * FROM entries ORDER BY rowid DESC"):
-        item = store.item(r)
-        if not traces and "trace" in item:
-            item["trace"] = bool(item["trace"])
-        result.append(item)
-    return result
-
-
 def history(db, limit=12, offset=0):
     return [dict(r) for r in db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))]
 
 
-def digest(s):
-    return hashlib.sha256(s.encode()).hexdigest()
+def credentials(value):
+    return {"hash": generate_password_hash(password(value)), "version": secrets.token_hex(16)}
+
+
+def issue_recovery_key(owner):
+    raw = base64.b32encode(secrets.token_bytes(20)).decode("ascii")
+    owner["recovery"] = digest(raw)
+    return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
+def server_origin():
+    if status := os.environ.get("OPENHEALTH_TAILSCALE_SERVE"):
+        config = json.loads(Path(status).read_text(encoding="utf-8"))
+        web = config.get("Web") if isinstance(config, dict) else None
+        funnel = config.get("AllowFunnel", {}) if isinstance(config, dict) else {}
+        if not isinstance(web, dict) or len(web) != 1 or not isinstance(funnel, dict) or any(funnel.values()):
+            raise RuntimeError("Expected a single private Tailscale Serve site without Funnel.")
+        host = next(iter(web))
+        if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net:443", host):
+            raise RuntimeError("Enable MagicDNS and HTTPS for the Tailscale Serve site.")
+        return "https://" + host.removesuffix(":443")
+    port = os.environ.get("OPENHEALTH_PORT", "8787")
+    return os.environ.get("OPENHEALTH_ORIGIN", f"http://127.0.0.1:{port}")
+
 
 
 def create_app(folder=None, origin=None):
     app = Flask(__name__)
-    root = Path(folder or os.environ.get("OPENHEALTH_DATA", "data")).resolve()
-    origin = (origin or os.environ.get("OPENHEALTH_ORIGIN", "http://127.0.0.1:8787")).rstrip("/")
+    root = Path(folder).resolve() if folder is not None else store.data_directory()
+    backup_dir = backups.directory(root)
+    origin = (origin or server_origin()).rstrip("/")
     url = urlsplit(origin)
     loopback = url.hostname in ("127.0.0.1", "localhost")
     if not url.hostname or url.scheme not in ("https", "http") or (not loopback and url.scheme != "https") \
@@ -80,8 +98,11 @@ def create_app(folder=None, origin=None):
     if require_code and not setup_code.exists():
         with closing(store.connect(root)) as db:
             if not store.get(db, "owner"):
+                code = os.environ.get("OPENHEALTH_SETUP_CODE", secrets.token_urlsafe(20))
+                if not 24 <= len(code) <= 256 or not code.isascii() or not code.isprintable() or " " in code:
+                    raise RuntimeError("OPENHEALTH_SETUP_CODE must be 24 to 256 random ASCII characters without spaces.")
                 with os.fdopen(os.open(setup_code, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
-                    f.write(secrets.token_urlsafe(20))
+                    f.write(code)
     app.config.update(SECRET_KEY=hmac.digest(key, b"openhealth-cookie", "sha256"), MAX_CONTENT_LENGTH=512 * MIB,
                       SESSION_COOKIE_NAME="openhealth", SESSION_COOKIE_HTTPONLY=True,
                       SESSION_COOKIE_SECURE=url.scheme == "https", SESSION_COOKIE_SAMESITE="Lax",
@@ -89,13 +110,17 @@ def create_app(folder=None, origin=None):
                       DATA=root, ORIGIN=origin)
     app.json.sort_keys = False
     failed = deque(maxlen=10)
-    sync_lock = threading.Lock()
+    sync_locks = {c.id: threading.Lock() for c in connectors.all()}
+    backup_lock = threading.Lock()
     login_lock = threading.Lock()
 
     @app.before_request
     def guard():
         if f"{url.scheme}://{request.host}" not in origins:
-            raise Problem("Host does not match OPENHEALTH_ORIGIN.", 400)
+            app.logger.warning("Rejected Host %r; OPENHEALTH_ORIGIN is %s. Preserve Host at the proxy.",
+                               request.host[:255], origin)
+            raise Problem("Host does not match OPENHEALTH_ORIGIN. Open the address in the server log "
+                          "or configure your HTTPS proxy to preserve the Host header.", 400)
         if request.endpoint in ("static", "index", "health"):
             return
         g.db = store.connect(root)
@@ -117,7 +142,7 @@ def create_app(folder=None, origin=None):
             if request.headers.get("X-OpenHealth") != "1" or request.headers.get("Origin", origin) not in origins:
                 raise Problem("This request must come from OpenHealth.", 403)
         g.authed = bool(g.owner and session.get("version") == g.owner["version"] and session.get("sid"))
-        if not g.authed and request.endpoint not in ("status", "setup", "login", "example"):
+        if not g.authed and request.endpoint not in ("status", "setup", "login", "recover", "example"):
             raise Problem("Unlock your vault first.", 401)
 
     @app.teardown_request
@@ -162,6 +187,13 @@ def create_app(folder=None, origin=None):
     def status():
         return {"configured": bool(g.owner), "unlocked": g.authed, "setup_code": require_code and not g.owner}
 
+    @app.get("/api/phone")
+    def phone():
+        if loopback:
+            return {"url": None, "qr": None}
+        link = origin + ("/#sources/shortcut" if request.args.get("shortcut") == "1" else "/")
+        return {"url": link, "qr": segno.make_qr(link).png_data_uri(scale=6)}
+
     def unlock(version):
         session.clear()
         session.update(version=version, sid=secrets.token_urlsafe(24))
@@ -176,27 +208,68 @@ def create_app(folder=None, origin=None):
         with login_lock, g.db:
             if store.get(g.db, "owner"):
                 raise Problem("A vault already exists. Sign in instead.", 409)
-            if require_code and (not setup_code.exists() or not hmac.compare_digest(
-                    digest(setup_code.read_text().strip()), digest(str(data.get("code", ""))))):
-                raise Problem("Enter the setup code from the server's data directory.", 403)
-            owner = {"hash": generate_password_hash(password(data.get("password"))), "version": secrets.token_hex(16)}
+            if require_code:
+                expected = setup_code.read_text().strip() if setup_code.is_file() else ""
+                supplied = data.get("code")
+                if not expected or not isinstance(supplied, str) or not hmac.compare_digest(
+                        digest(expected), digest(supplied.strip())):
+                    raise Problem("Enter the one-time code from the server or hosting dashboard.", 403)
+            owner = credentials(data.get("password"))
+            recovery_key = issue_recovery_key(owner)
             store.put(g.db, "owner", owner)
             store.put(g.db, "profile", settings)
         setup_code.unlink(missing_ok=True)
-        return unlock(owner["version"])
+        return unlock(owner["version"]) | {"recovery_key": recovery_key}
+
+    def check_attempts():
+        if len(failed) == failed.maxlen and failed[0] > time.monotonic() - 60:
+            raise Problem("Too many attempts. Try again in a minute.", 429)
+
+    def verify_password(value, *, signing_in=False):
+        check_attempts()
+        owner = store.get(g.db, "owner")
+        if not signing_in and (not owner or session.get("version") != owner["version"]):
+            raise Problem("Unlock your vault first.", 401)
+        if not owner or not isinstance(value, str) or len(value) > 256 or not check_password_hash(owner["hash"], value):
+            failed.append(time.monotonic())
+            raise Problem("Incorrect passphrase.", 401 if signing_in else 403)
+        failed.clear()
+        return owner
 
     @app.post("/api/login")
     def login():
         data = payload()
         with login_lock:
-            if len(failed) == failed.maxlen and failed[0] > time.monotonic() - 60:
-                raise Problem("Too many attempts. Try again in a minute.", 429)
-            value = data.get("password")
-            if not g.owner or not isinstance(value, str) or len(value) > 256 or not check_password_hash(g.owner["hash"], value):
+            owner = verify_password(data.get("password"), signing_in=True)
+        return unlock(owner["version"])
+
+    @app.post("/api/recovery-key")
+    def replace_recovery_key():
+        data = payload()
+        with login_lock, g.db:
+            owner = verify_password(data.get("current"))
+            recovery_key = issue_recovery_key(owner)
+            store.put(g.db, "owner", owner)
+        return {"recovery_key": recovery_key}
+
+    @app.post("/api/recover")
+    def recover():
+        data = payload()
+        supplied = data.get("recovery_key")
+        raw = supplied.strip().replace("-", "").upper() if isinstance(supplied, str) and len(supplied) <= 100 else ""
+        with login_lock, g.db:
+            check_attempts()
+            # Read inside the transaction so two requests cannot spend the same key.
+            g.db.execute("BEGIN IMMEDIATE")
+            saved = store.get(g.db, "owner", {}).get("recovery", "")
+            if not saved or not hmac.compare_digest(saved, digest(raw)):
                 failed.append(time.monotonic())
-                raise Problem("Incorrect passphrase.", 401)
+                raise Problem("Invalid or already used recovery key.", 403)
+            owner = credentials(data.get("password"))
+            recovery_key = issue_recovery_key(owner)
+            store.put(g.db, "owner", owner)
             failed.clear()
-        return unlock(g.owner["version"])
+        return unlock(owner["version"]) | {"recovery_key": recovery_key}
 
     @app.post("/api/logout")
     def logout():
@@ -206,17 +279,19 @@ def create_app(folder=None, origin=None):
     @app.post("/api/password")
     def change_password():
         data = payload()
-        if not check_password_hash(g.owner["hash"], str(data.get("current", ""))):
-            raise Problem("Incorrect current passphrase.", 403)
-        owner = {"hash": generate_password_hash(password(data.get("password"))), "version": secrets.token_hex(16)}
-        with g.db:
+        with login_lock, g.db:
+            owner = verify_password(data.get("current")) | credentials(data.get("password"))
             store.put(g.db, "owner", owner)
         return unlock(owner["version"])
 
     @app.post("/api/profile")
     def settings():
-        profile = model.profile(store.get(g.db, "profile") | payload())
+        data = payload()
         with g.db:
+            g.db.execute("BEGIN IMMEDIATE")
+            profile = model.profile(store.get(g.db, "profile") | data)
+            if "overview_auto" in data:
+                overview.set_automatic(g.db, key, data)
             store.put(g.db, "profile", profile)
         return profile
 
@@ -227,24 +302,42 @@ def create_app(folder=None, origin=None):
             raise Problem("Confirm your vault passphrase to change the AI provider.", 403)
         with g.db:
             providers.save(g.db, key, data)
+            overview.clear(g.db)
         return providers.public(g.db, key)
 
+    @app.post("/api/coach/overview")
+    def generate_overview():
+        return overview.generate(g.db, key, payload())
+
     def dashboard(profile, entries, demo=False):
-        days, items, duplicates = insights.summarize(entries, profile)
+        capabilities = services.capabilities() | providers.public(g.db, key) if not demo else {}
+        days, items, duplicates = insights.summarize([i for i in entries if i["kind"] not in ("chat", "memory")], profile)
         today = model.today(profile)
         sources = {}
+        source_rows = []
         for row in entries:
             if row["kind"] not in ("activity", "daily"):
                 continue
             s = sources.setdefault(row["source"], {"first": row["day"], "latest": row["day"], "count": 0, "updated": row["updated"]})
             s.update(count=s["count"] + 1, first=min(s["first"], row["day"]), latest=max(s["latest"], row["day"]),
                      updated=max(s["updated"], row["updated"]))
+            source_rows.append({k: row[k] for k in ("id", "kind", "source", "day", "time", "title", "sport") if k in row})
+        conn_list = [
+            {"id": c.id, "name": c.name, "source": c.source, "auth_type": c.auth_type, "description": c.description,
+             "connected": False, "syncing": False, "poll": None, "received": None, "history": None,
+             "capabilities": dict(c.capabilities), "config": {}}
+            for c in connectors.all()
+        ] if demo else [c.status(g.db, syncing=sync_locks[c.id].locked()) for c in connectors.all()]
+        connected = {c["source"]: c["connected"] for c in conn_list}
         return {"profile": profile, "today": today, "days": days, "items": items,
+                "coach": coach.workspace(entries, profile, connected), "connected": any(connected.values()),
+                "source_rows": source_rows,
                 "lifestyle": insights.personal_days([], items),
                 "movement": insights.movement_history(days, profile, today),
                 "panel_drafts": insights.panel_drafts(items, profile),
-                "duplicates": duplicates, "sources": sources, "demo": demo, "panel": model.PANEL,
-                "capabilities": services.capabilities() | providers.public(g.db, key) if not demo else {}, "extras": coros.EXTRAS}
+                "duplicates": duplicates, "sources": sources, "demo": demo, "panel": model.PANEL, "palettes": model.PALETTES,
+                "connectors": conn_list, "overview": overview.status(g.db, profile, capabilities),
+                "capabilities": capabilities, "extras": coros.EXTRAS}
 
     @app.get("/api/sample")
     def example():
@@ -254,14 +347,20 @@ def create_app(folder=None, origin=None):
 
     @app.get("/api/state")
     def state():
-        client = store.get(g.db, "coros_client", {})
         result = dashboard(store.get(g.db, "profile"), rows(g.db))
-        poll = g.db.execute("SELECT * FROM runs WHERE source='COROS' ORDER BY id DESC LIMIT 1").fetchone()
-        received = g.db.execute("SELECT max(ended) FROM runs WHERE source='COROS' AND added+changed+unchanged>0").fetchone()[0]
-        return result | {"runs": history(g.db), "connected": bool(store.get(g.db, "coros")),
-                         "poll": dict(poll) if poll else None, "received": received,
-                         "history": store.get(g.db, "coros_history"),
-                         "region": client.get("region", "us"), "syncing": sync_lock.locked(),
+        conn_list = result["connectors"]
+        coros_state = next(c for c in conn_list if c["id"] == "coros")
+        active_polls = [c["poll"] for c in conn_list if c["poll"]]
+        latest_poll = max(active_polls, key=lambda r: r["id"]) if active_polls else None
+        active_received = [c["received"] for c in conn_list if c["received"]]
+        return result | {"runs": history(g.db),
+                         "coros_connected": coros_state["connected"],
+                         "has_recovery_key": bool(g.owner.get("recovery")), "backups": backups.status(g.db, backup_dir),
+                         "poll": coros_state["poll"] if coros_state["connected"] else latest_poll,
+                         "received": coros_state["received"] if coros_state["connected"] else (max(active_received) if active_received else None),
+                         "history": coros_state["history"],
+                         "region": coros_state["config"].get("region", "us"),
+                         "syncing": any(c["syncing"] for c in conn_list),
                          "file_count": g.db.execute("SELECT count(*) FROM files").fetchone()[0],
                          "notice": session.pop("notice", None)}
 
@@ -281,8 +380,8 @@ def create_app(folder=None, origin=None):
         kind = data.get("kind")
         if kind == "race_result" and valid_day(data.get("day")) > model.today(store.get(g.db, "profile")):
             raise Problem("A finish time needs a completed race date.")
-        if kind == "chat":
-            raise Problem("Use the coach endpoint for conversations.")
+        if kind in ("chat", "memory"):
+            raise Problem("Use Coach to manage conversations and memory.md.")
         with g.db:
             uid, outcome = store.save(g.db, kind, data.get("day"), "Manual", data, merge=True)
             if kind == "activity" and data.get("scheduled_id"):
@@ -298,7 +397,7 @@ def create_app(folder=None, origin=None):
         data = payload()
         with g.db:
             old = store.find(g.db, uid)
-            if old["source"] not in ("Manual", "Planner") or old["kind"] == "chat":
+            if old["source"] not in ("Manual", "Planner") or old["kind"] in ("chat", "memory"):
                 raise Problem("Imported records are read-only. Add a manual override or remove the record.", 409)
             item = store.item(old) | data
             if old["kind"] == "race_result" and valid_day(item["day"]) > model.today(store.get(g.db, "profile")):
@@ -312,6 +411,8 @@ def create_app(folder=None, origin=None):
     def delete_record(uid):
         with g.db:
             old = store.find(g.db, uid)
+            if old["kind"] in ("chat", "memory"):
+                raise Problem("Use Coach to manage conversations and memory.md.", 409)
             g.db.execute("DELETE FROM entries WHERE id=?", (uid,))
             if old["file"] and old["source"] == "Manual":
                 g.db.execute("DELETE FROM files WHERE sha=? AND NOT EXISTS(SELECT 1 FROM entries WHERE file=?)",
@@ -323,17 +424,9 @@ def create_app(folder=None, origin=None):
         doc, form = upload(), request.form
         kind = form.get("kind")
         suffix = Path(doc.filename).suffix.lower()
-        formats = {"memory": (".txt", ".md"), "record": (".txt", ".pdf", ".jpg", ".jpeg", ".png", ".json", ".xml")}
-        if kind not in formats or suffix not in formats[kind]:
-            raise Problem("Use TXT/Markdown for coach memory or PDF, text, images, XML or JSON for records.")
+        if kind != "record" or suffix not in (".txt", ".pdf", ".jpg", ".jpeg", ".png", ".json", ".xml"):
+            raise Problem("Use PDF, text, images, XML or JSON for records.")
         note = form.get("note", "")
-        if kind == "memory":
-            try:
-                note = doc.stream.read(32001).decode("utf-8-sig")
-            except UnicodeDecodeError as exc:
-                raise Problem("Memory must be a UTF-8 text file.") from exc
-            if doc.stream.seek(0, 2) > 32000:
-                raise Problem("Memory files are limited to 32,000 bytes.")
         with g.db:
             sha = store.archive(g.db, doc.filename, doc.stream, kind)
             uid, _ = store.save(g.db, kind, form.get("day"), "Manual",
@@ -389,16 +482,53 @@ def create_app(folder=None, origin=None):
         return send_file(stream, as_attachment=True, download_name=f"openhealth-{date.today()}.{fmt}",
                          mimetype="application/octet-stream")
 
+    @app.post("/api/backups")
+    def configure_backups():
+        data = payload()
+        if not isinstance(data.get("enabled"), bool):
+            raise Problem("Choose whether to enable automatic backups.")
+        with exclusive(backup_lock), login_lock, g.db:
+            verify_password(data.get("current"))
+            phrase = password(data.get("phrase")) if data["enabled"] else None
+            if phrase == data.get("current"):
+                raise Problem("Use a separate backup passphrase, not your vault passphrase.")
+            backups.configure(g.db, key, phrase)
+        return backups.status(g.db, backup_dir)
+
+    @app.get("/api/backups/latest")
+    def latest_backup():
+        path = backups.latest(g.db, backup_dir)
+        try:
+            return send_file(path, as_attachment=True, mimetype="application/octet-stream", conditional=False)
+        except FileNotFoundError:
+            raise Problem("Backup file not found. Check the server backup folder.", 404) from None
+
+    @app.post("/api/backups/restore")
+    def restore_backup():
+        file = upload()
+        if file.stream.seek(0, 2) > 500 * MIB:
+            raise Problem("For backups over 500 MiB use the restore command.", 413)
+        file.stream.seek(0)
+        with exclusive(), exclusive(backup_lock):
+            with login_lock:
+                verify_password(request.form.get("current"))
+            count = backups.restore(g.db, file.stream, password(request.form.get("phrase")))
+        return {"restored": count}
+
     @app.post("/api/erase")
     def erase():
         data = payload()
         if data.get("confirm") != "ERASE" or not check_password_hash(g.owner["hash"], str(data.get("password", ""))):
             raise Problem("Confirm the passphrase and enter ERASE.", 403)
-        with exclusive(), g.db:
-            revoked = coros.disconnect(g.db, key, online=services.capabilities()["online"])
+        with exclusive(), exclusive(backup_lock), g.db:
+            online = services.capabilities()["online"]
+            revoked = all(c.disconnect(g.db, key, online=online) for c in connectors.all())
+            g.db.execute("DELETE FROM settings WHERE key LIKE 'conn:%'")
             for table in ("entries", "runs", "files", "clients"):
                 g.db.execute(f"DELETE FROM {table}")
-            g.db.execute("DELETE FROM settings WHERE key='inference'")
+            g.db.execute("DELETE FROM settings WHERE key IN ('inference','backups')")
+            overview.clear(g.db)
+            store.put(g.db, "coach_epoch", secrets.token_hex(12))
             p = store.get(g.db, "profile")
             store.put(g.db, "profile", model.DEFAULTS | {"name": p["name"], "timezone": p["timezone"]})
         g.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -526,175 +656,293 @@ def create_app(folder=None, origin=None):
                 store.save(g.db, "scheduled", day, "Planner", row | {"paused": pause}, replace_id=row["id"])
         return {"updated": len(pending)}
 
+    @app.get("/api/coach")
+    def coach_workspace():
+        return coach.workspace(rows(g.db), store.get(g.db, "profile"), coach.device_status(g.db))
+
+    @app.get("/api/coach/memory.md")
+    def download_memory():
+        doc = coach.memory(rows(g.db), store.get(g.db, "profile"), coach.device_status(g.db))
+        return Response(doc["markdown"], mimetype="text/markdown",
+                        headers={"Content-Disposition": 'attachment; filename="memory.md"'})
+
+    @app.put("/api/coach/memory")
+    def edit_memory():
+        coach.edit_memory(g.db, payload())
+        return coach_workspace()["memory"]
+
+    @app.put("/api/coach/conversations/<uid>")
+    def edit_conversation(uid):
+        coach.edit_conversation(g.db, uid, payload())
+        return {"id": uid}
+
+    @app.delete("/api/coach/conversations/<uid>")
+    def delete_conversation(uid):
+        coach.delete_conversation(g.db, uid)
+        return {"deleted": uid}
+
     @app.post("/api/ask")
     def ask():
-        data = payload()
-        p = store.get(g.db, "profile")
-        days, items, _ = insights.summarize(rows(g.db), p)
-        start, end = valid_day(data.get("from") or "1900-01-01"), valid_day(data.get("to") or model.today(p))
-        if end < start:
-            raise Problem("Invalid date range.")
-        days = [d for d in insights.personal_days(days, items) if start <= d["day"] <= end]
-        items = [i for i in items if i["kind"] in ("memory", "chat") or start <= i["day"] <= end]
-        mode = data.get("mode", "local")
-        config = None if mode == "local" else providers.selected(g.db, key, mode, data.get("consent"))
-        reply = services.coach(data.get("question"), mode, days, items, p, data.get("memory") is True, config)
-        with g.db:
-            store.save(g.db, "chat", model.today(p), "Manual", {"question": data["question"], "answer": reply, "mode": mode})
-        return {"answer": reply}
-
-    @app.post("/api/research")
-    def research():
-        return jsonify(services.research(payload().get("query")))
+        return coach.ask(g.db, key, payload())
 
     @app.post("/api/transcribe")
     def voice():
         return {"text": services.transcribe(upload())}
 
     @contextmanager
-    def exclusive():
-        if not sync_lock.acquire(blocking=False):
-            raise Problem("A sync is already in progress.", 409)
+    def exclusive(target=None):
+        if target is backup_lock:
+            if not backup_lock.acquire(blocking=False):
+                raise Problem("A backup is already in progress.", 409)
+            try:
+                yield
+            finally:
+                backup_lock.release()
+            return
+        locks = [sync_locks[target]] if target else [sync_locks[c.id] for c in connectors.all()]
+        acquired = []
         try:
+            for lock in locks:
+                if not lock.acquire(blocking=False):
+                    raise Problem("A sync is already in progress.", 409)
+                acquired.append(lock)
             yield
         finally:
-            sync_lock.release()
+            for lock in reversed(acquired):
+                lock.release()
 
-    def start_sync(start=None, end=None):
+    def start_sync(cid, start=None, end=None):
         """Poll start..end in the background; without dates, import the next older month of history."""
+        c = connectors.get(cid)
         services.require_online()
-        if not sync_lock.acquire(blocking=False):
-            raise Problem("A sync is already in progress.", 409)
+        lock = sync_locks[c.id]
+        if not lock.acquire(blocking=False):
+            raise Problem(f"{c.name} is already syncing.", 409)
 
         def work():
             try:
                 with closing(store.connect(root)) as db:
-                    if store.get(db, "coros"):
-                        span = (start, end) if start else coros.history_step(db, key)
+                    if c.connected(db):
+                        span = (start, end) if start else c.history_step(db, key)
                         if start:
-                            coros.poll(db, key, start, end)
+                            c.poll(db, key, start, end)
                         if span and store.get(db, "profile").get("auto_fit"):
-                            coros.fetch_missing_files(db, key, *span)
+                            c.fetch_missing_files(db, key, *span)
             except Problem as exc:
-                app.logger.warning("COROS sync: %s", exc)
+                app.logger.warning("%s sync: %s", c.name, exc)
             except Exception:
-                app.logger.exception("COROS sync failed")
+                app.logger.exception("%s sync failed", c.name)
             finally:
-                sync_lock.release()
-        threading.Thread(target=work, daemon=True, name="coros-sync").start()
+                lock.release()
+        threading.Thread(target=work, daemon=True, name=f"{c.id}-sync").start()
 
-    @app.post("/api/coros/authorize")
-    def authorize():
+    def authorize_connector(cid):
+        c = connectors.get(cid)
         services.require_online()
-        with exclusive(), g.db:
-            if store.get(g.db, "coros"):
-                raise Problem("Disconnect the existing COROS account first.", 409)
-            url = coros.authorize(g.db, key, payload().get("region"), f"{urlsplit(origin).scheme}://{request.host}", session["sid"])
-        return {"url": url}
+        with exclusive(c.id), g.db:
+            if c.connected(g.db):
+                raise Problem(f"Disconnect the existing {c.name} account first.", 409)
+            auth_url = c.authorize(g.db, key, payload(), f"{urlsplit(origin).scheme}://{request.host}", session["sid"])
+        return {"url": auth_url}
 
-    @app.get("/coros/callback")
-    def callback():
+    def callback_connector(cid):
+        c = connectors.get(cid)
         try:
             services.require_online()
-            with exclusive(), g.db:
-                coros.exchange(g.db, key, request.args, session["sid"])
+            with exclusive(c.id), g.db:
+                c.exchange(g.db, key, request.args, session["sid"])
                 end = model.today(store.get(g.db, "profile"))
                 start = (date.fromisoformat(end) - timedelta(days=13)).isoformat()
-                coros.start_history(g.db, start)
-            start_sync(start, end)
-            session["notice"] = "COROS authorized. Importing the past 14 days, then older history in the background."
+                if c.capabilities.get("history_backfill"):
+                    c.start_history(g.db, start)
+            start_sync(c.id, start, end)
+            session["notice"] = f"{c.name} authorized. Importing the past 14 days, then older history in the background."
         except Problem as exc:
             session["notice"] = str(exc)
         return redirect("/#sources")
 
+    def connect_connector(cid):
+        c = connectors.get(cid)
+        services.require_online()
+        with exclusive(c.id), g.db:
+            if c.connected(g.db):
+                raise Problem(f"Disconnect the existing {c.name} account first.", 409)
+            c.connect(g.db, key, payload())
+            end = model.today(store.get(g.db, "profile"))
+            start = (date.fromisoformat(end) - timedelta(days=13)).isoformat()
+            if c.capabilities.get("history_backfill"):
+                c.start_history(g.db, start)
+        start_sync(c.id, start, end)
+        return {"connected": True, "scheduled": True}
+
+    def disconnect_connector(cid):
+        c = connectors.get(cid)
+        with exclusive(c.id), g.db:
+            return {"revoked": c.disconnect(g.db, key, online=services.capabilities()["online"])}
+
+    def sync_connector(cid, data):
+        c = connectors.get(cid)
+        if not c.connected(g.db):
+            raise Problem(f"Connect {c.name} first.", 409)
+        today_str = model.today(store.get(g.db, "profile"))
+        end = valid_day(data.get("end") or today_str)
+        if end > today_str:
+            raise Problem("End date cannot be in the future.")
+        count = integer(data.get("days", 2), "Days", 1, c.max_window_days)
+        start_sync(c.id, (date.fromisoformat(end) - timedelta(days=count - 1)).isoformat(), end)
+        return {"scheduled": True}, 202
+
+    @app.post("/api/connectors/<cid>/authorize")
+    def connector_authorize(cid):
+        return authorize_connector(cid)
+
+    @app.get("/connectors/<cid>/callback")
+    def connector_callback(cid):
+        return callback_connector(cid)
+
+    @app.post("/api/connectors/<cid>/connect")
+    def connector_connect(cid):
+        return connect_connector(cid)
+
+    @app.post("/api/connectors/<cid>/disconnect")
+    def connector_disconnect(cid):
+        return disconnect_connector(cid)
+
+    @app.post("/api/connectors/<cid>/sync")
+    def connector_sync(cid):
+        return sync_connector(cid, payload())
+
+    @app.post("/api/connectors/sync")
+    def sync_all_connectors():
+        active = connectors.connected(g.db)
+        if not active:
+            raise Problem("Connect a device first.", 409)
+        data = payload()
+        scheduled = []
+        for c in active:
+            try:
+                sync_connector(c.id, data)
+                scheduled.append(c.id)
+            except Problem as exc:
+                if exc.status != 409:
+                    raise
+        if not scheduled:
+            raise Problem("All connected devices are already syncing.", 409)
+        return {"scheduled": scheduled}, 202
+
+    @app.post("/api/connectors/<cid>/extra")
+    def connector_extra(cid):
+        c = connectors.get(cid)
+        services.require_online()
+        data = payload()
+        with exclusive(c.id):
+            return {"file": c.extra(g.db, key, data.get("tool"), data.get("arguments", {}))}
+
+    @app.post("/api/coros/authorize")
+    def authorize():
+        return authorize_connector("coros")
+
+    @app.get("/coros/callback")
+    def callback():
+        return callback_connector("coros")
+
     @app.post("/api/coros/disconnect")
     def disconnect():
-        with exclusive(), g.db:
-            return {"revoked": coros.disconnect(g.db, key, online=services.capabilities()["online"])}
+        return disconnect_connector("coros")
 
     @app.post("/api/coros/sync")
     def sync():
-        if not store.get(g.db, "coros"):
-            raise Problem("Connect COROS first.", 409)
-        data = payload()
-        today = model.today(store.get(g.db, "profile"))
-        end = valid_day(data.get("end") or today)
-        if end > today:
-            raise Problem("End date cannot be in the future.")
-        count = integer(data.get("days", 2), "Days", 1, 31)
-        start_sync((date.fromisoformat(end) - timedelta(days=count - 1)).isoformat(), end)
-        return {"scheduled": True}, 202
+        return sync_connector("coros", payload())
+
+    @app.post("/api/coros/extra")
+    def extra():
+        return connector_extra("coros")
+
+    @contextmanager
+    def waiting(cid):
+        # Detail requests are short; wait briefly for a background sync instead of failing at once.
+        c = connectors.get(cid)
+        if not sync_locks[c.id].acquire(timeout=45):
+            raise Problem(f"{c.name} is busy syncing. Try again in a minute.", 409)
+        try:
+            yield
+        finally:
+            sync_locks[c.id].release()
+
+    def load_activity_detail(uid, forced_cid=None):
+        if forced_cid:
+            c = connectors.get(forced_cid)
+            a = c.entry_for(g.db, uid)
+        else:
+            c, a = connectors.for_activity(g.db, uid)
+        if not c or not a:
+            return {"available": False}
+        refresh = request.args.get("refresh") == "1"
+        cached = getattr(c, "cached_detail", lambda *_: None)(g.db, a)
+        if cached and not refresh:
+            return cached
+        if not c.connected(g.db):
+            return {"available": False}
+        services.require_online()
+        with waiting(c.id):
+            return c.activity_detail(g.db, key, a, refresh)
+
+    @app.get("/api/activities/<uid>/detail")
+    def activity_detail(uid):
+        return load_activity_detail(uid)
 
     @app.get("/api/activities/<uid>/coros")
     def activity_coros(uid):
-        a = coros.coros_entry(g.db, uid)
-        if not a:
-            return {"available": False}
-        refresh = request.args.get("refresh") == "1"
-        cached = store.get(g.db, f"coros_activity:{a['external']}")
-        if cached and not refresh:
-            return {"available": True, **cached}
-        if not store.get(g.db, "coros"):
-            return {"available": False}
-        services.require_online()
-        with waiting():
-            return {"available": True, **coros.activity_detail(g.db, key, a, refresh)}
+        return load_activity_detail(uid, forced_cid="coros")
 
     @app.post("/api/activities/<uid>/fit")
     def activity_fit(uid):
-        a = coros.coros_entry(g.db, uid)
-        if not a:
-            raise Problem("This activity did not come from COROS.", 404)
-        if not store.get(g.db, "coros"):
-            raise Problem("Connect COROS first.", 409)
+        c, a = connectors.for_activity(g.db, uid)
+        if not c or not a or not c.capabilities.get("fit_download"):
+            raise Problem("This activity does not have an available provider FIT download.", 404)
+        if not c.connected(g.db):
+            raise Problem(f"Connect {c.name} first.", 409)
         services.require_online()
-        with waiting():
-            run_file = coros.activity_fit(g.db, key, a)
+        with waiting(c.id):
+            run_file = c.activity_fit(g.db, key, a)
         run = g.db.execute("SELECT status, added, changed, unchanged, detail FROM runs WHERE file=? ORDER BY id DESC",
                            (run_file,)).fetchone() if run_file else None
         return {"file": run_file, "run": dict(run) if run else None}
 
-    @contextmanager
-    def waiting():
-        # Detail requests are short; wait briefly for a background sync instead of failing at once.
-        if not sync_lock.acquire(timeout=45):
-            raise Problem("COROS is busy syncing. Try again in a minute.", 409)
-        try:
-            yield
-        finally:
-            sync_lock.release()
-
-    @app.post("/api/coros/extra")
-    def extra():
-        services.require_online()
-        data = payload()
-        with exclusive():
-            return {"file": coros.extra(g.db, key, data.get("tool"), data.get("arguments", {}))}
-
     def auto_sync():
-        if sync_lock.locked() or not services.capabilities()["online"]:
+        if not services.capabilities()["online"]:
             return
         with closing(store.connect(root)) as db:
             p = store.get(db, "profile")
-            if not p["sync_minutes"] or not store.get(db, "coros"):
-                return
-            if store.get(db, "coros_history") is None:  # connected before history import existed
-                oldest = db.execute("SELECT min(day) FROM entries WHERE source='COROS'").fetchone()[0]
-                with db:
-                    coros.start_history(db, oldest or model.today(p))
-            last = db.execute("SELECT max(started) FROM runs WHERE source='COROS'").fetchone()[0]
-            if last and datetime.now(UTC) - datetime.fromisoformat(last) < timedelta(minutes=p["sync_minutes"]):
-                if coros.history_due(db):
-                    start_sync()
+            if not p["sync_minutes"]:
                 return
             zone = ZoneInfo(p["timezone"])
             end = datetime.now(zone).date()
-            first = end - timedelta(days=1)
-            previous = db.execute("SELECT max(ended) FROM runs WHERE source='COROS' AND added+changed+unchanged>0").fetchone()[0]
-            if previous:
-                last_received = datetime.fromisoformat(previous).astimezone(zone).date()
-                first = max(end - timedelta(days=30), min(first, last_received))
-            start_sync(first.isoformat(), end.isoformat())
+            for c in connectors.connected(db):
+                if sync_locks[c.id].locked():
+                    continue
+                if c.capabilities.get("history_backfill") and c.history_state(db) is None:
+                    oldest = db.execute("SELECT min(day) FROM entries WHERE source=?", (c.source,)).fetchone()[0]
+                    with db:
+                        c.start_history(db, oldest or model.today(p))
+                last = db.execute("SELECT max(started) FROM runs WHERE source=?", (c.source,)).fetchone()[0]
+                if last and datetime.now(UTC) - datetime.fromisoformat(last) < timedelta(minutes=p["sync_minutes"]):
+                    if c.history_due(db):
+                        start_sync(c.id)
+                    continue
+                first = end - timedelta(days=1)
+                previous = db.execute(
+                    "SELECT max(ended) FROM runs WHERE source=? AND added+changed+unchanged>0", (c.source,)
+                ).fetchone()[0]
+                if previous:
+                    last_received = datetime.fromisoformat(previous).astimezone(zone).date()
+                    first = max(end - timedelta(days=c.max_window_days - 1), min(first, last_received))
+                start_sync(c.id, first.isoformat(), end.isoformat())
 
+    def auto_backup():
+        with backup_lock, closing(store.connect(root)) as db:
+            backups.run_due(db, key, backup_dir)
+
+    app.extensions["auto_backup"] = auto_backup
     app.extensions["auto_sync"] = auto_sync
     return app

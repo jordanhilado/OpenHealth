@@ -6,7 +6,7 @@ import { workoutFields, readBlocks } from './training.js'
 
 const names = {
   daily: 'Health metrics', activity: 'Activity', scheduled: 'Scheduled workout', routine: 'Workout routine',
-  journal: 'Journal entry', lab: 'Lab result', panel: 'Biological age panel', record: 'Clinical record', memory: 'Coach memory',
+  journal: 'Journal entry', lab: 'Lab result', panel: 'Biological age panel', record: 'Clinical record',
 }
 const daily = {
   sleep: 'Time asleep', steps: 'Steps', hrv: 'HRV (ms)', rhr: 'Resting heart rate (bpm)',
@@ -35,8 +35,7 @@ const formBody = (kind, r) => {
     ${r.draft ? '<p class="warning">Suggested values from this date may include unit conversions. Verify the draw, age, units and every result against the original before saving.</p>' : ''}
     <div class="grid">${dayField(r.day)}${Object.entries(s.db.panel).map(([k, [label, unit, lo, hi]]) =>
       field(k, `${label} (${unit})`, 'number', r[k], `step="any" min="${lo}" max="${hi}" required`)).join('')}</div>${noteField(r)}`
-  if (kind === 'record' || kind === 'memory') return `${dayField(r.day)}${field('title', 'Title', 'text', r.title, 'required maxlength="200"')}
-    ${area('note', kind === 'memory' ? 'Preferences or background for the coach' : 'Notes', r.note, kind === 'memory' ? 'required' : '')}`
+  if (kind === 'record') return `${dayField(r.day)}${field('title', 'Title', 'text', r.title, 'required maxlength="200"')}${noteField(r)}`
 }
 
 actions.recordForm = (kind, r = {}) => {
@@ -185,17 +184,17 @@ export function records() {
   const view = s.tabs.records || 'lab'
   return group('records', [['lab', 'Lab results'], ['record', 'Documents'], ['panel', 'Biological age']]) +
     (view === 'lab' ? labs() : view === 'panel' ? agePanel() :
-      `<article class="panel">${cap('Clinical records', `<div class="actions">${button('document', 'Upload', 'upload', 'btn compact', 'record')}${button('entry', 'Add note', 'plus', 'btn compact', 'record')}</div>`)}
-        <p>Keep reports, images and clinical notes in your vault. Attachments are archived as-is, not analyzed by the coach.</p>
+      `<article class="panel">${cap('Clinical records', `<div class="actions">${button('document', 'Upload', 'upload', 'btn compact')}${button('entry', 'Add note', 'plus', 'btn compact', 'record')}</div>`)}
+        <p>Coach can use the titles and notes you select. Attachments stay in your vault and are not read by models.</p>
         ${items('record').map(i => `<div class="line-item">${badge('records')}<div class="grow"><b>${esc(i.title)}</b><small>${fullDate(i.day)}</small><p>${esc(i.note)}</p></div><div class="actions">${rowActions(i)}</div></div>`).join('') || blank('records', 'No documents yet')}</article>`)
 }
-actions.document = kind => {
+actions.document = () => {
   if (!owner()) return
-  modal(kind === 'memory' ? 'Add memory file' : 'Upload clinical record', `<form class="stack" data-form="document">
-    <input type="hidden" name="kind" value="${kind}">
+  modal('Upload clinical record', `<form class="stack" data-form="document">
+    <input type="hidden" name="kind" value="record">
     ${dayField()}${field('title', 'Title (optional)')}
-    ${fileField(kind === 'memory' ? '.txt,.md' : '.pdf,.jpeg,.jpg,.png,.txt,.xml,.json')}
-    ${kind === 'memory' ? tip('UTF-8 text or Markdown up to 32,000 bytes. Only include information you want available to the coach.') : area('note', 'Notes')}
+    ${fileField('.pdf,.jpeg,.jpg,.png,.txt,.xml,.json')}
+    ${area('note', 'Notes')}
     ${submit('Save file', 'upload')}</form>`)
 }
 forms.document = (_, form, fd) => mutate('document', fd, 'File saved')

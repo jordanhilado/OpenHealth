@@ -1,5 +1,25 @@
 # Getting data in and out
 
+## Getting data out of Garmin Connect (Personal API)
+
+Garmin’s official [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/) lets individuals read their own Garmin Connect data without a Partner API application or storing a Garmin password in OpenHealth.
+
+1. Sign in to [Garmin Connect Web](https://connect.garmin.com/), open **Profile & Account → Account Settings → Personal API Key**, choose **Create Key**, pick an expiration period, and copy the key.
+2. In OpenHealth, go to **Data sources → Connect Garmin Connect** and paste the key. It is encrypted at rest with `vault.key`, never included in backups, and exchanged automatically for 24-hour Bearer tokens.
+3. OpenHealth immediately imports the last 14 days (daily summaries, sleep stages/score, HRV, weight, and activities), then walks backwards through older history a month at a time in the background. You can download original `.fit` recordings per activity (**Get route & full recording**) or automatically for new runs and rides in **Settings → Device sync**.
+
+## Getting data out of Intervals.icu
+
+[Intervals.icu](https://intervals.icu/) aggregates activities and daily wellness from **Wahoo, Polar, Suunto, Zwift, Hammerhead, Amazfit/Zepp, Oura, WHOOP, COROS, Apple Health** and file uploads.
+
+1. Open [intervals.icu/settings](https://intervals.icu/settings) → **Developer Settings** and copy your personal **API Key** (no OAuth app registration required).
+2. In OpenHealth, open **Data sources → Connect Intervals.icu** and paste the key (your Athlete ID is auto-detected if left blank).
+3. OpenHealth syncs daily wellness and activities on the configured schedule and can download original `.fit` files when Intervals.icu holds them.
+
+## Multi-device source priority
+
+When you connect more than one device or import overlapping files, OpenHealth never sums totals across devices. Manual entries always win, and **Settings → Source priority** lets you choose a preferred source per metric category (**Sleep**, **HRV & Resting HR**, **Steps & Active Energy**, **Weight & VO₂**, and **Workouts**).
+
 ## Getting data out of COROS
 
 [Build on COROS MCP](https://support.coros.com/hc/en-us/articles/53181619102996-Build-on-COROS-MCP) is a supported, self-service OAuth path for the authorizing account. It does not require approval for the [Partner API](https://support.coros.com/hc/en-us/articles/17085887816340-Submit-an-API-Application), a chatbot, or your COROS password in OpenHealth.
@@ -15,11 +35,11 @@ For second-by-second running analysis, use **Running → History → Get COROS F
 
 ## File imports
 
-Use **Data sources → Import files**. Select one or more files, up to 500 MiB each. ZIP archives are processed in memory/streams, not extracted to paths. Limits: 2 GiB expanded, 15,000 members, 64 MiB per non-Apple-XML member. An unsuccessful file rolls back its changes. Each supported import stores the original upload by SHA-256, including unknown fields and any GPS tracks.
+Use **Data sources → Import files**. Choose Apple Health, Strava, Garmin Connect, TrainingPeaks or COROS for export instructions, or drop files directly. Select one or more files, up to 500 MiB each. ZIP archives are processed in memory/streams, not extracted to paths. Limits: 2 GiB expanded, 15,000 members, 64 MiB per non-Apple-XML member. An unsuccessful file rolls back its changes. Each supported import stores the original upload by SHA-256, including unknown fields and any GPS tracks.
 
 - [COROS Training Hub](https://support.coros.com/hc/en-us/articles/25002333092500-Requesting-a-Bulk-Export-of-COROS-Data): **Activity List → Export Data → FIT** (preferred: it carries the most detail) or TCX. Import the archive or individual files. Timed GPX tracks also work. Activity summaries, heart rate, route and elevation previews depend on what was recorded. The original file, not the downsampled preview, is the authoritative recording.
 - [Apple Health](https://support.coros.com/hc/en-us/articles/360041549551-Connecting-Apple-Health-with-COROS-App): enable desired COROS categories, then in Health on iPhone choose the profile picture → **Export All Health Data**. Import the ZIP or `export.xml`. Steps, distances, energy, sleep stages, pulse, SDNN HRV, other supported measurements and workouts are summarized. Not every COROS field is sent to Health. The web app cannot access HealthKit in the background. The ZIP can contain **all** your Health data, including unsupported records. Keep it private.
-- Labs: upload a FHIR JSON Bundle or individual resource. Dated numeric Observation quantities and supported clinical summaries are indexed. Unsupported resources remain in an accepted original. In **Health records → Documents**, store PDF, text, images, XML or JSON without sending them to a model. Scans/PDFs aren't automatically transcribed; use structured data or manual values.
+- Labs: upload a FHIR JSON Bundle or individual resource. Dated numeric Observation quantities and supported clinical summaries are indexed. Unsupported resources remain in an accepted original. **Health records → Documents** stores PDF, text, images, XML or JSON without sending the file to a model. Scans/PDFs aren't automatically transcribed. Use structured data or enter notes to make the details available to [Coach](methods.md#coach). Review [sharing controls](setup.md#coach-data-sharing) before including medical information in a model request.
 - UTF-8 CSV with a header or a JSON array of records. `day` is local `YYYY-MM-DD`; `date` is an alias. A row without `kind` is daily unless it contains `sport`. Use an `external_id` for stable workout updates. Never fill unknown readings with zeros.
 
 ```csv
@@ -61,7 +81,7 @@ Choose **Sleep & heart** to align sleep duration, HRV and the lowest sleeping he
 
 In **Data sources → Personal API**, issue a distinct read, write or read/write token per trusted app. Store it in the iOS Keychain or another protected client store. It is shown once, stored as a digest, and revocable. Never bundle a token inside a distributed app. Use `Authorization: Bearer <token>` over HTTPS. There is no cross-origin browser grant.
 
-- `GET /api/v1/entries?kind=activity&from=2026-04-01&to=2026-04-30&limit=100&offset=0` returns source daily/activities as a JSON array. Notes, raw files, GPS previews, labs, profile, journal and chat are not part of this grant.
+- `GET /api/v1/entries?kind=activity&from=2026-04-01&to=2026-04-30&limit=100&offset=0` returns source daily/activities as a JSON array. Notes, raw files, GPS previews, labs, profile, journal, Coach memory and conversations are not part of this grant.
 - `GET /api/v1/days?from=2026-04-01&to=2026-04-30` returns merged daily measurements, their sources and available estimates. Date bounds are inclusive; the default page size is 100, max 1,000. Increment `offset` for subsequent pages.
 - `POST /api/v1/ingest` with `Content-Type: application/json` accepts the example below. Send absolute daily totals, not increments. The source is named for the app. Reuse `external_id` for a corrected workout. The response reports `added`, `changed`, `unchanged`; failed batches are rolled back.
 
@@ -72,4 +92,10 @@ In **Data sources → Personal API**, issue a distinct read, write or read/write
 }
 ```
 
-For example, an iPhone Shortcut can read the health samples you permit, aggregate a local day's step count, and use **Get Contents of URL** to POST a `days` array with a write-only token. Check the automation's sharing settings; do not share an embedded token.
+### Apple Health shortcut
+
+1. [Connect your phone over HTTPS](setup.md#private-phone-access-with-tailscale). In **Data sources → Apple Health shortcut**, open the guide on your iPhone or scan **Continue on your iPhone** from your computer. The QR code opens the guide; it does not sign you in, install a shortcut or carry a token.
+2. On the phone, create a write-only token. Keep the displayed Authorization value private. Open the blank shortcut editor from the guide.
+3. Use **Find Health Samples** for today's steps from one source, skip empty results and use **Calculate Statistics → Sum**. Format the local date as `yyyy-MM-dd`. Compare the sum with the source: adding phone and watch samples together can double-count.
+4. In [Get Contents of URL](https://support.apple.com/guide/shortcuts/apd58d46713f/ios), choose **POST**, copy the HTTPS endpoint and set the `Authorization` header to the complete `Bearer …` value. Choose JSON with a `day` text field and `steps` number field, inserting those two variables. The single-day form `{"day":"2026-04-10","steps":8070}` is equivalent to a one-element `days` array.
+5. Run once and review **Sync history**. Set a daily time in Shortcuts → Automation. The phone needs permission and a connection on each run. Treat the shortcut as private, use protected storage for the token, and never share it with the token embedded. Revoke access in **Personal API → Manage tokens**.

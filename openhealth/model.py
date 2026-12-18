@@ -50,12 +50,44 @@ def today(profile):
     return datetime.now(ZoneInfo(profile["timezone"])).date().isoformat()
 
 
+SOURCE_CATEGORIES = ("sleep", "hrv_rhr", "steps", "body", "activity")
 RUNNER = {"model": "auto", "discipline": "all", "ctl": 42, "atl": 7, "rest": 55, "threshold_hr": 170,
           "threshold_pace": 480, "run_ftp": None, "bike_ftp": None, "target": 150, "baseline": 86,
           "metric": "pace", "include_treadmill": False, "show_excluded": False}
+PALETTES = {
+    "trailhead": "Trailhead", "night-swim": "Night Swim", "honeycomb": "Honeycomb", "violet-dusk": "Violet Dusk",
+    "sea-glass": "Sea Glass", "ember-clay": "Ember Clay", "glacier": "Glacier", "wild-rose": "Wild Rose",
+    "moon-slate": "Moon Slate", "fern-grove": "Fern Grove", "cobalt-run": "Cobalt Run", "neon-pulse": "Neon Pulse",
+}
 DEFAULTS = {"name": "", "timezone": "UTC", "birth_date": "", "sleep_goal": 480, "step_goal": 10000, "kcal_goal": 1000,
             "units": "us", "focus": "", "sync_minutes": 30, "runner": RUNNER, "auto_fit": False,
-            "sleep_samples": False, "theme": "system"}
+            "sleep_samples": False, "theme": "system", "palette": "trailhead", "overview_prompt": "",
+            "source_priority": [], "source_preferences": {}}
+
+
+def source_priority_setting(values):
+    if values is None:
+        return []
+    if not isinstance(values, list) or len(values) > 20:
+        raise Problem("Source priority must be a list of at most 20 source names.")
+    out = []
+    for item in values:
+        name = text(item, "Source name", 70)
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def source_preferences_setting(values):
+    if values is None:
+        return {}
+    if not isinstance(values, dict) or set(values) - set(SOURCE_CATEGORIES):
+        raise Problem("Unknown source preference category.")
+    out = {}
+    for k, v in values.items():
+        if v not in (None, ""):
+            out[k] = text(v, f"Preferred source for {k}", 70)
+    return out
 
 
 def runner_settings(values):
@@ -92,6 +124,8 @@ def profile(data):
         raise Problem("Invalid sync frequency.")
     if p["theme"] not in ("light", "dark", "system"):
         raise Problem("Choose light, dark or device appearance.")
+    if not isinstance(p["palette"], str) or p["palette"] not in PALETTES:
+        raise Problem("Choose a color theme from Settings.")
     if any(type(p[k]) is not bool for k in ("auto_fit", "sleep_samples")):
         raise Problem("Automatic FIT and sleep sample downloads must be on or off.")
     birth = p["birth_date"]
@@ -99,12 +133,15 @@ def profile(data):
         raise Problem("Birth date must be in the past.")
     return {"name": text(p["name"], "Name", 45), "timezone": p["timezone"],
             "birth_date": birth, "runner": runner_settings(p["runner"]),
-            "auto_fit": p["auto_fit"], "sleep_samples": p["sleep_samples"], "theme": p["theme"],
+            "auto_fit": p["auto_fit"], "sleep_samples": p["sleep_samples"], "theme": p["theme"], "palette": p["palette"],
             "sleep_goal": integer(p["sleep_goal"], "Sleep goal in minutes", 180, 840),
             "step_goal": integer(p["step_goal"], "Daily step goal", 100, 200000),
             "kcal_goal": integer(p["kcal_goal"], "Daily calorie goal", 50, 20000),
             "units": p["units"], "focus": text(p["focus"], "Goal", 500, False),
-            "sync_minutes": p["sync_minutes"]}
+            "overview_prompt": text(p["overview_prompt"], "Overview system prompt", 8000, False),
+            "sync_minutes": p["sync_minutes"],
+            "source_priority": source_priority_setting(p.get("source_priority")),
+            "source_preferences": source_preferences_setting(p.get("source_preferences"))}
 
 
 DAILY = {
@@ -150,11 +187,11 @@ SCALARS = {
     "race_result": {"distance": (5, 42.195), "seconds": (300, 86400), "coros": (300, 86400), "strava": (300, 86400)},
 }
 STRINGS = {
-    "daily": (), "activity": ("title", "sport", "note", "coros_id"), "journal": ("note",),
+    "daily": (), "activity": ("title", "sport", "note", "coros_id", "provider_id"), "journal": ("note",),
     "lab": ("title", "unit", "note", "loinc"),
     "panel": ("note",), "record": ("title", "note"), "memory": ("title", "note"),
     "scheduled": ("title", "sport", "note", "plan"), "routine": ("title", "sport", "note"),
-    "chat": ("question", "answer", "mode"), "event": ("title", "category", "note"),
+    "chat": ("question", "answer", "mode", "conversation", "title"), "event": ("title", "category", "note"),
     "custom_chart": ("title",), "run_week": (), "race_result": ("title",),
 }
 REQUIRED = {
@@ -187,6 +224,22 @@ def block(data):
     return row
 
 
+def coach_refs(values):
+    if not isinstance(values, list) or len(values) > 12:
+        raise Problem("Choose up to 12 records or days.")
+    refs = []
+    for value in values:
+        prefix, _, key = text(value, "Reference", 128).partition(":")
+        if prefix == "day":
+            valid_day(key)
+        elif prefix not in ("entry", "source") or not key:
+            raise Problem("Choose a record or day from the @ menu.")
+        ref = f"{prefix}:{key}"
+        if ref not in refs:
+            refs.append(ref)
+    return refs
+
+
 def clean(kind, data):
     if not isinstance(kind, str) or kind not in SCALARS or not isinstance(data, dict):
         raise Problem("Unknown record type.")
@@ -196,8 +249,29 @@ def clean(kind, data):
             out[key] = number(data[key], key, *bounds)
     for key in STRINGS[kind]:
         if data.get(key) not in (None, ""):
+            if kind == "memory" and key == "note":
+                # Preserve Markdown whitespace and combined legacy notes. Interactive edits are bounded separately.
+                if not isinstance(data[key], str) or not data[key].strip():
+                    raise Problem("Expected Markdown notes.")
+                out[key] = data[key]
+                continue
             limit = {"note": 32000, "question": 2000, "answer": 16000, "title": 200}
             out[key] = text(data[key], key, limit.get(key, 120))
+    if kind == "memory" and "origins" in data:
+        origins = data["origins"]
+        if not isinstance(origins, dict) or not all(isinstance(ids, list) for ids in origins.values()):
+            raise Problem("Invalid Coach memory sources.")
+        out["origins"] = {text(line, "Memory line", 520): [text(uid, "Conversation") for uid in ids]
+                          for line, ids in origins.items()}
+    if kind == "chat":
+        out["refs"] = coach_refs(data.get("refs", []))
+        for key in ("from", "to"):
+            if data.get(key):
+                out[key] = valid_day(data[key])
+        for key in ("pinned", "memory", "private"):
+            if type(data.get(key, False)) is not bool:
+                raise Problem(f"{key} must be a boolean.")
+            out[key] = data.get(key, False)
     if kind in ("activity", "scheduled") and data.get("time"):
         try:
             out["time"] = time.fromisoformat(data["time"]).replace(tzinfo=None).isoformat(timespec="seconds")

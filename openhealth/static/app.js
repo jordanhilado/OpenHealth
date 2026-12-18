@@ -1,12 +1,12 @@
-import { $, s, actions, forms, changes, icon, badge, button, action, esc, field, select, submit,
-  shift, modal, close, api, toast, showError, timestamp, mutate, confirmDialog, item, unconvert, UNIT_CHOICES, parentPage } from './ui.js'
-import { overview, trends, sleep } from './overview.js'
+import { $, s, actions, forms, changes, icon, badge, button, small, action, esc, field, select, submit,
+  shift, modal, close, bindDialog, api, toast, showError, timestamp, mutate, confirmDialog, item, unconvert, UNIT_CHOICES, parentPage } from './ui.js'
+import { overview, mountOverview, trends, sleep } from './overview.js'
 import { dayStrip } from './calendar.js'
 import { activities, training } from './training.js'
 import './activity.js'
 import { journal, records } from './logs.js'
-import { coach } from './coach.js'
-import { sources, settings } from './data.js'
+import { coach, refreshCoach } from './coach.js'
+import { sources, settings, showRecoveryKey } from './data.js'
 import { running, fitness, charts, predictor } from './running.js'
 import { mountPlots, resetPlots } from './plots.js'
 
@@ -19,9 +19,13 @@ const pages = {
   records: ['Health records', records, 'records'], coach: ['Coach', coach, 'coach'],
   sources: ['Data sources', sources, 'sources'], settings: ['Settings', settings, 'settings'],
 }
-const brand = `<a href="#overview" class="brand"><img src="/static/mark.svg" width="32" height="32" alt="">OpenHealth</a>`
+const brand = `<a href="#overview" class="brand"><span class="brand-mark" aria-hidden="true"></span>OpenHealth</a>`
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 function home() {
+  if (location.hash === '#sources/shortcut') {
+    s.tabs.sources = 'api'
+    return 'sources'
+  }
   if (location.hash === '#records/age') {
     s.tabs.records = 'panel'
     return 'records'
@@ -39,13 +43,15 @@ const navItem = (key, label = pages[key][0]) => `<a href="#${key}" ${key === par
   ${icon(pages[key][2])}<span>${label}</span>${key === 'sources' && s.db.connected ? '<i class="dot"></i>' : ''}</a>`
 
 function navigation() {
-  const { profile: p, demo, connected } = s.db
+  const { profile: p, demo, connected, connectors = [] } = s.db
   const initials = p.name.split(/\s+/).slice(0, 2).map(n => Array.from(n)[0]).join('').toUpperCase()
+  const active = connectors.filter(c => c.connected).map(c => c.source)
+  const subtitle = demo ? 'Demo profile' : active.length ? `${active.join(' · ')} connected` : connected ? 'Device connected' : 'Private vault'
   return `<aside>
     ${brand}
     <nav aria-label="Primary">${navGroups()}</nav>
     <button class="profile" ${action(demo ? 'setup' : 'account')}>
-      <span class="avatar">${esc(initials)}</span><span class="grow"><b>${esc(p.name)}</b><small>${demo ? 'Demo profile' : connected ? 'COROS connected' : 'Private vault'}</small></span>${icon('down', 16)}</button>
+      <span class="avatar">${esc(initials)}</span><span class="grow"><b>${esc(p.name)}</b><small>${esc(subtitle)}</small></span>${icon('down', 16)}</button>
     </aside>
     <nav class="mobile-nav" aria-label="Quick access">${['overview', 'running'].map(key => navItem(key)).join('')}
       <button ${action('add')} aria-label="Add entry" class="mobile-add">${icon('plus', 24)}</button>
@@ -57,7 +63,7 @@ function header() {
   return `<header class="page-head">
     <div class="page-left"><h1>${pages[parentPage(s.page)][0]}</h1>
     ${['overview', 'running', 'races', 'fitness', 'charts', 'activities', 'sleep', 'journal', 'training', 'records'].includes(s.page) ? dayStrip() : ''}</div>
-    <div class="page-actions">${demo ?
+    <div class="page-actions">${small('open-coach', 'Open Coach', 'coach')}${demo ?
       `<span class="sample-label"><i></i>Demo data</span><button class="btn primary" ${action('setup')}>${s.session.configured ? 'Sign in' : 'Use my data'}${icon('arrow', 16)}</button>` :
       `${connected ? `<button class="sync-now ${syncing ? 'spin' : ''}" ${action('sync-now')} title="Last poll: ${esc(timestamp(poll?.started))}" ${syncing ? 'disabled' : ''}>${icon('sync', 17)}${syncing ? 'Syncing…' : 'Sync now'}</button>` :
         `<a class="text-link local-link" href="#sources">${icon('shield', 16)}Private vault</a>`}
@@ -126,10 +132,11 @@ function draw(top) {
   document.title = `${pages[s.page][0]} · OpenHealth`
   const report = ['running', 'races', 'fitness', 'charts'].includes(s.page)
   app.className = `shell${report ? ' report-shell' : ''}`
-  if (!s.db.demo && s.db.profile?.theme) window.setTheme(s.db.profile.theme)
+  if (!s.db.demo) window.setTheme(s.db.profile.theme, s.db.profile.palette)
   resetPlots()
   app.innerHTML = `${navigation()}<main>${header()}<div class="page ${s.page}">${pages[s.page][1]()}</div></main>`
   mountPlots()
+  if (s.page === 'overview') mountOverview()
   if (top) window.scrollTo(0, 0)
   glide($('aside nav [aria-current]'), 'aside', rail, 340)
   glide(control()?.querySelector('.selected'), segments, pill, 240)
@@ -180,10 +187,14 @@ async function reload() {
   const demo = !s.session.unlocked
   const before = s.db?.today
   s.db = await api(demo ? `sample?tz=${encodeURIComponent(tz)}` : 'state')
+  if (demo && !Object.hasOwn(s.db.palettes, document.documentElement.dataset.palette)) {
+    window.setTheme(document.documentElement.dataset.theme, s.db.profile.palette, false)
+  }
   loaded = Date.now()
   // An app left open overnight follows the calendar: a page that was on "today" moves to the new day.
   if (!s.day || (s.day === before && before !== s.db.today)) s.day = s.db.today
   render()
+  refreshCoach()
   if (s.db.notice) toast(s.db.notice)
   if (!demo && (s.db.syncing || s.db.connected)) {
     poll = setTimeout(refresh, s.db.syncing ? 2000 : 60000)
@@ -207,13 +218,18 @@ function credentials(create) {
     ${create ? `<p>This creates an empty, private vault on this server. Demo data is never mixed in.</p>
       ${field('name', 'Your name', 'text', '', 'maxlength="45" required autocomplete="given-name" autofocus placeholder="First name or nickname"')}
       <small>Only used for your greeting and profile menu. It stays on this server and is not sent to AI providers.</small>
-      ${code ? `${field('code', 'Server setup code', 'password', '', 'required autocomplete="off"')}<small>Find <code>setup-code</code> in the server data directory. For Docker: <code>docker compose exec openhealth cat /data/setup-code</code></small>` : ''}` : ''}
+      ${code ? `${field('code', 'One-time setup code', 'password', '', 'required autocomplete="off" autocapitalize="none" spellcheck="false"')}
+        <small>Only the server owner can set up this vault. On Render, copy <code>OPENHEALTH_SETUP_CODE</code> from Environment. With Docker, run this on the host:</small>
+        <pre>docker compose exec openhealth cat /data/setup-code</pre>
+        ${button('copy-text', 'Copy Docker command', 'code', 'btn compact')}
+        <small>Using a server shell instead? Run <code>python -m openhealth setup-code</code> there. The code expires when you create your vault.</small>` : ''}` : ''}
     ${field('password', 'Passphrase', 'password', '', `autocomplete="${create ? 'new' : 'current'}-password" required ${create ? 'minlength="12" placeholder="At least 12 characters"' : 'autofocus'}`)}
     ${create ? `${field('confirm', 'Confirm passphrase', 'password', '', 'autocomplete="new-password" required')}
-      <div class="warning">${icon('info', 17)}<span>There is no passphrase recovery. Save it in a password manager before you continue.</span></div>
+      <small>Save your passphrase in a password manager. Next, you’ll get a one-time recovery key.</small>
       ${select('units', 'Units', UNIT_CHOICES, 'us')}
       <small>Time zone: ${esc(tz)}. Units, time zone and goals can be changed later in Settings. The passphrase controls who can open this app; it does not encrypt the files on disk.</small>` : ''}
-    ${submit(create ? 'Create my vault' : 'Unlock vault', 'lock')}</form>`
+    ${submit(create ? 'Create my vault' : 'Unlock vault', 'lock')}
+    ${create ? '' : button('recover', 'Forgot passphrase? Use a recovery key', '', 'text-link')}</form>`
 }
 function locked() {
   $('#app').className = 'gate'
@@ -224,6 +240,18 @@ async function start() {
   s.page = home()
   if (s.session.configured && !s.session.unlocked) return locked()
   await reload()
+  await openShortcutGuide()
+}
+async function openShortcutGuide() {
+  if (s.session.unlocked && location.hash === '#sources/shortcut') {
+    history.replaceState(null, '', '/#sources')
+    await actions['apple-shortcut']()
+  }
+}
+actions['copy-text'] = async (_, button) => {
+  if (!navigator.clipboard) throw new Error('Select the text above and copy it manually.')
+  await navigator.clipboard.writeText(button.previousElementSibling.textContent)
+  button.textContent = 'Copied'
 }
 actions.setup = () => modal(s.session.configured ? 'Unlock vault' : 'Set up OpenHealth', credentials(!s.session.configured), 'narrow')
 actions.preview = () => reload()
@@ -238,31 +266,30 @@ forms.login = async data => {
   await api('login', data)
   location.reload()
 }
-forms.setup = async data => {
-  if (data.password !== data.confirm) throw new Error('Passphrases do not match.')
-  await api('setup', { ...data, timezone: tz })
-  location.replace('/#sources')
-  location.reload()
+actions.recover = () => modal('Reset passphrase', `<form data-form="recover" class="stack">
+  <p>Enter your saved recovery key to set a new passphrase and sign out other browsers. You’ll receive a replacement key.</p>
+  ${field('recovery_key', 'One-time recovery key', 'password', '', 'required autofocus autocomplete="off" spellcheck="false" maxlength="100"')}
+  ${field('password', 'New passphrase', 'password', '', 'required minlength="12" autocomplete="new-password" placeholder="At least 12 characters"')}
+  ${field('confirm', 'Confirm passphrase', 'password', '', 'required autocomplete="new-password"')}
+  ${submit('Reset passphrase', 'lock')}
+  <small>No key? There’s no reset service. You can restore a trusted backup into a new, empty vault.</small></form>`, 'narrow')
+async function unlockWithKey(path, { confirm, ...data }) {
+  if (data.password !== confirm) throw new Error('Passphrases do not match.')
+  const { recovery_key } = await api(path, data)
+  showRecoveryKey(recovery_key)
+  history.replaceState(null, '', '/#sources')
+  s.session = { configured: true, unlocked: true }
+  s.page = 'sources'
+  s.tabs = { sources: 'connect' }
+  s.filters = {}
+  s.runPrefs = null
+  s.day = ''
+  await reload()
 }
+forms.setup = data => unlockWithKey('setup', { ...data, timezone: tz })
+forms.recover = data => unlockWithKey('recover', data)
 actions.close = close
-// A click on the backdrop closes the dialog, as its close button does. The press has to start out there too, so
-// dragging a selection out of a field and letting go beyond the edge leaves the dialog open.
-let pressedOutside = false
-const beyond = e => {
-  const box = $('#modal').getBoundingClientRect()
-  return e.target.id === 'modal' && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
-}
-$('#modal').addEventListener('pointerdown', e => { pressedOutside = beyond(e) })
-$('#modal').addEventListener('click', e => {
-  if (pressedOutside && beyond(e)) close()
-  pressedOutside = false
-})
-// The dialog fades out with its content still in it, so the content is removed once that has finished.
-$('#modal').addEventListener('close', async e => {
-  const el = e.target
-  await Promise.allSettled(el.getAnimations().map(a => a.finished))
-  if (!el.open) el.replaceChildren()
-})
+bindDialog($('#modal'), () => $('#modal').replaceChildren())
 actions.tab = value => {
   const [page, id] = value.split(':')
   s.tabs[page] = id
@@ -300,7 +327,10 @@ actions.delete = id => {
 }
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('a[href^="#"]')) close()
+  if (e.target.closest('a[href^="#"]')) {
+    if ($('#coach-panel:modal')) actions['coach-close']()
+    close()
+  }
   const b = e.target.closest('[data-action]')
   if (!b || b.disabled) return
   const fn = actions[b.dataset.action]
@@ -353,6 +383,7 @@ window.addEventListener('hashchange', () => {
   s.page = home()
   gesture = performance.now()
   render(true)
+  openShortcutGuide().catch(e => showError(e))
 })
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload() })
 

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -39,7 +40,7 @@ class VaultTest(unittest.TestCase):
     headers = {"X-OpenHealth": "1"}
 
     def setUp(self):
-        env = patch.dict(os.environ, {"OPENHEALTH_BIND": "127.0.0.1", "OPENHEALTH_OFFLINE": "1"})
+        env = patch.dict(os.environ, {"OPENHEALTH_BIND": "127.0.0.1", "OPENHEALTH_OFFLINE": "1", "OPENHEALTH_BACKUPS": ""})
         env.start()
         self.addCleanup(env.stop)
         self.root = tempfile.TemporaryDirectory()
@@ -48,7 +49,9 @@ class VaultTest(unittest.TestCase):
         self.app.testing = True
         self.browser = self.app.test_client()
         self.credentials = {"name": "Test", "password": secrets.token_urlsafe(24), "timezone": "America/Los_Angeles"}
-        self.assertEqual(self.post("setup", self.credentials).status_code, 200)
+        setup = self.post("setup", self.credentials)
+        self.assertEqual(setup.status_code, 200)
+        self.recovery_key = setup.json["recovery_key"]
 
     def post(self, path, obj):
         return self.browser.post("/api/" + path, json=obj, headers=self.headers)
@@ -59,6 +62,11 @@ class VaultTest(unittest.TestCase):
     def state(self):
         return self.browser.get("/api/state").json
 
+    def edit_memory(self, notes, revision=None):
+        if revision is None:
+            revision = self.state()["coach"]["memory"]["revision"]
+        return self.browser.put("/api/coach/memory", json={"notes": notes, "revision": revision}, headers=self.headers)
+
     def test_vault_privacy_sample_isolation_and_restart(self):
         other = self.app.test_client()
         self.assertEqual(other.get("/api/state").status_code, 401)
@@ -67,13 +75,14 @@ class VaultTest(unittest.TestCase):
         self.assertEqual(self.browser.post("/api/entries", json={}).status_code, 403)
         self.assertEqual(self.browser.get("/api/state", base_url="http://not-local.example").status_code, 400)
         self.assertEqual(self.state()["items"], [])
-        self.post("entries", {"kind": "memory", "day": "2026-04-10", "title": "Context", "note": "Unique private note"})
+        self.assertEqual(self.edit_memory("Unique private note").status_code, 200)
+        self.assertEqual(other.get("/api/coach/memory.md").status_code, 401)
         self.assertNotIn(b"Unique private note", other.get("/api/sample").data)
         self.post("logout", {})
         self.assertEqual(self.browser.get("/api/state").status_code, 401)
         self.browser = create_app(self.root.name, "http://localhost").test_client()
         self.assertEqual(self.post("login", self.credentials).status_code, 200)
-        self.assertEqual(self.state()["items"][0]["note"], "Unique private note")
+        self.assertEqual(self.state()["coach"]["memory"]["notes"], "Unique private note")
 
     def test_setup_keeps_the_chosen_units_and_rejects_incomplete_forms(self):
         self.assertEqual(self.state()["profile"]["units"], "us")
@@ -92,6 +101,68 @@ class VaultTest(unittest.TestCase):
         self.assertEqual(fresh(name="Test", units="stone")[0].status_code, 400)
         self.assertEqual(fresh(name="Test", timezone="Mars/Olympus")[0].json["error"],
                          "Use a time zone name such as America/Los_Angeles.")
+
+    def test_palette_is_independent_of_mode_and_older_profiles_keep_their_mode(self):
+        with closing(store.connect(self.root.name)) as db, db:
+            old = store.get(db, "profile")
+            del old["palette"]
+            store.put(db, "profile", old | {"theme": "dark"})
+        profile = self.state()["profile"]
+        self.assertEqual((profile["theme"], profile["palette"]), ("dark", "trailhead"))
+        self.assertEqual(self.post("profile", {"palette": "night-swim"}).json["theme"], "dark")
+        self.assertEqual(self.post("profile", {"theme": "system"}).json["palette"], "night-swim")
+        for invalid in ("not-a-palette", None, ["sea-glass"]):
+            self.assertEqual(self.post("profile", {"palette": invalid}).status_code, 400)
+        self.assertEqual(self.state()["profile"]["palette"], "night-swim")
+
+    def test_recovery_is_one_time_private_and_signs_out_previous_sessions(self):
+        self.post("entries", {"kind": "daily", "day": "2026-04-12", "steps": 217})
+        with closing(store.connect(self.root.name)) as db:
+            owner = store.get(db, "owner")
+            self.assertNotIn(self.recovery_key.replace("-", ""), store.encoded(owner))
+        for path in ("/api/session", "/api/state", "/api/export/json"):
+            data = self.browser.get(path).data
+            self.assertNotIn(self.recovery_key.encode(), data)
+            self.assertNotIn(owner["recovery"].encode(), data)
+        client = create_app(self.root.name, "http://localhost").test_client()
+        new = secrets.token_urlsafe(18)
+        def reset(key, value=new):
+            return client.post("/api/recover", headers=self.headers, json={"recovery_key": key, "password": value})
+        self.assertEqual(reset("bad key").status_code, 403)
+        self.assertEqual(reset(self.recovery_key, "short").status_code, 400)
+        result = reset(self.recovery_key.lower().replace("-", ""))
+        self.assertEqual(result.status_code, 200)
+        self.assertNotEqual(result.json["recovery_key"], self.recovery_key)
+        self.assertEqual(client.get("/api/state").json["days"][0]["steps"], 217)
+        self.assertEqual(self.browser.get("/api/state").status_code, 401)
+        self.assertEqual(self.post("login", self.credentials).status_code, 401)
+        self.assertEqual(reset(self.recovery_key).status_code, 403)
+        self.assertEqual(self.post("login", {"password": new}).status_code, 200)
+
+    def test_existing_vault_can_issue_and_replace_keys_only_with_passphrase(self):
+        with closing(store.connect(self.root.name)) as db, db:
+            owner = store.get(db, "owner")
+            del owner["recovery"]
+            store.put(db, "owner", owner)
+        self.assertFalse(self.state()["has_recovery_key"])
+        self.assertEqual(self.post("recovery-key", {"current": "incorrect"}).status_code, 403)
+        current = {"current": self.credentials["password"]}
+        first = self.post("recovery-key", current).json["recovery_key"]
+        second = self.post("recovery-key", current).json["recovery_key"]
+        self.assertTrue(self.state()["has_recovery_key"])
+        self.assertEqual(self.post("password", current | {"password": secrets.token_urlsafe(20)}).status_code, 200)
+        self.post("logout", {})
+        self.assertEqual(self.post("recovery-key", current).status_code, 401)
+        self.assertEqual(self.post("recover", self.credentials | {"recovery_key": first}).status_code, 403)
+        self.assertEqual(self.post("recover", self.credentials | {"recovery_key": second}).status_code, 200)
+
+    def test_recovery_shares_the_login_attempt_limit_and_origin_guard(self):
+        other = self.app.test_client()
+        self.assertEqual(other.post("/api/recover", json={}).status_code, 403)
+        for _ in range(10):
+            self.assertEqual(other.post("/api/recover", json={}, headers=self.headers).status_code, 403)
+        self.assertEqual(other.post("/api/recover", json={}, headers=self.headers).status_code, 429)
+        self.assertEqual(other.post("/api/login", json=self.credentials, headers=self.headers).status_code, 429)
 
     def test_api_scope_revocation_and_cumulative_ingest(self):
         def token(scope):
@@ -116,6 +187,9 @@ class VaultTest(unittest.TestCase):
         self.assertTrue(all(not (set(r) & {"file", "trace", "note"}) for r in data))
         daily = phone.get("/api/v1/days", headers=reader).json
         self.assertEqual([(r["steps"], r["rhr"]) for r in daily], [(500, 65)])
+        body = {"day": "2026-04-10", "steps": 750}
+        self.assertEqual(send().json["changed"], 1)
+        self.assertEqual(phone.get("/api/v1/days", headers=reader).json[0]["steps"], 750)
         self.assertEqual(phone.get("/api/state", headers=reader).status_code, 401)
         clients = self.browser.get("/api/clients").json
         self.assertNotIn("digest", clients[0])
@@ -204,6 +278,7 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertFalse(any(i["kind"] == "panel" for i in data["items"]))
 
     def test_backup_round_trip_and_erase(self):
+        self.post("profile", {"theme": "dark", "palette": "ember-clay"})
         self.upload("run.fit", fit_bytes())
         token = self.post("clients", {"name": "App", "scope": "both"}).json["token"]
         self.post("entries", {"kind": "journal", "day": "2026-04-11", "note": "Race day"})
@@ -224,10 +299,79 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertEqual(self.state()["items"], [])
         with closing(store.connect(self.root.name)) as db:
             self.assertEqual(portable.restore(db, io.BytesIO(data)), 2)
+        restored = self.state()["profile"]
+        self.assertEqual((restored["theme"], restored["palette"]), ("dark", "ember-clay"))
         self.assertEqual(self.browser.get("/api/entries").json, before)
         self.assertEqual(self.browser.get("/api/clients").json, [])
         sha = self.browser.get("/api/files").json[0]["sha"]
         self.assertEqual(self.browser.get("/api/files/" + sha).data, fit_bytes())
+
+    def test_encrypted_backup_authenticates_before_restore_and_omits_secrets(self):
+        current, phrase = self.credentials["password"], secrets.token_urlsafe(20)
+        tick = self.app.extensions["auto_backup"]
+        tick()
+        self.assertFalse(self.state()["backups"]["enabled"])
+        self.assertEqual(self.post("backups", {"enabled": True, "phrase": phrase}).status_code, 403)
+        self.assertEqual(self.post("backups", {"enabled": True, "current": current, "phrase": current}).status_code, 400)
+        self.upload("private-run.fit", fit_bytes())
+        self.assertEqual(self.post("backups", {"enabled": True, "current": current, "phrase": phrase}).status_code, 200)
+        tick()
+        with self.browser.get("/api/backups/latest") as result:
+            self.assertEqual(result.status_code, 200)
+            data = result.data
+        self.assertNotIn(b"private-run.fit", data)
+        self.assertNotIn(phrase.encode(), data)
+        self.assertEqual(self.app.test_client().get("/api/backups/latest").status_code, 401)
+        with closing(store.connect(self.root.name)) as db:
+            schedule = store.get(db, "backups")
+            self.assertNotIn(phrase, store.encoded(schedule))
+        self.assertNotIn(schedule["wrapped"], store.encoded(self.state()))
+        with self.browser.get("/api/export/zip") as result, ZipFile(io.BytesIO(result.data)) as z:
+            self.assertNotIn(schedule["wrapped"].encode(), z.read("openhealth.json"))
+
+        def restore(blob, password=phrase):
+            return self.browser.post("/api/backups/restore", headers=self.headers,
+                                     data={"current": current, "phrase": password, "file": (io.BytesIO(blob), "a.ohbackup")})
+
+        self.assertIn("empty", restore(data).json["error"])
+        self.post("erase", {"password": current, "confirm": "ERASE"})
+        self.assertFalse(self.state()["backups"]["enabled"])
+        for blob in (data[:20], data[:-1], data[:80] + bytes([data[80] ^ 1]) + data[81:]):
+            self.assertEqual(restore(blob).status_code, 400)
+        self.assertEqual(restore(data, current).status_code, 400)
+        self.assertEqual(self.state()["file_count"], 0)
+        self.assertEqual(restore(data).json["restored"], 1)
+        sha = self.browser.get("/api/files").json[0]["sha"]
+        self.assertEqual(self.browser.get("/api/files/" + sha).data, fit_bytes())
+
+    def test_backup_schedule_restarts_rotates_and_preserves_last_copy_on_failure(self):
+        folder = Path(self.root.name) / "backups"
+        current = self.credentials["password"]
+        self.post("backups", {"enabled": True, "current": current, "phrase": secrets.token_urlsafe(18)})
+        tick = create_app(self.root.name, "http://localhost").extensions["auto_backup"]
+        tick()
+        tick()
+        self.assertEqual(len(list(folder.iterdir())), 1)
+
+        def due():
+            with closing(store.connect(self.root.name)) as db, db:
+                config = store.get(db, "backups")
+                store.put(db, "backups", config | {"attempt": "2000-01-01T00:00:00+00:00"})
+        for _ in range(7):
+            due()
+            tick()
+        copies = {f: f.read_bytes() for f in folder.iterdir()}
+        self.assertEqual(len(copies), 7)
+        due()
+        with patch("openhealth.backups.os.replace", side_effect=OSError("No space")), self.assertRaises(model.Problem):
+            tick()
+        self.assertTrue(self.state()["backups"]["failed"])
+        tick()
+        self.assertEqual({f: f.read_bytes() for f in folder.iterdir()}, copies)
+        self.assertFalse(self.post("backups", {"enabled": False, "current": current}).json["enabled"])
+        tick()
+        self.assertEqual(self.browser.get("/api/backups/latest").status_code, 404)
+        self.assertEqual(len(list(folder.iterdir())), 7)
 
     def test_rows_from_older_versions_are_kept_but_not_shown(self):
         old = [("meal", "m1", "2026-04-10", {"title": "Oat bowl", "kcal": 340, "protein": 12, "planned": False}),
@@ -247,7 +391,8 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertEqual({k: v for k, v in entry.items() if k not in ("id", "updated")},
                          {"kind": "journal", "day": "2026-04-10", "source": "Manual", "file": None, "mood": 4, "note": "Long day"})
         self.assertEqual(data["lifestyle"], [{"day": "2026-04-10", "sources": {}, "baseline": {}, "mood": 4}])
-        self.assertIn("Mood: 4 /5", self.post("ask", {"question": "Summarize my week"}).json["answer"])
+        self.assertIn("Mood: 4 /5", self.post("ask", {"question": "Summarize my week",
+                                                     "from": "2026-04-04", "to": "2026-04-10"}).json["answer"])
         result = self.browser.get("/api/export/zip")
         backup = result.data
         result.close()
@@ -260,7 +405,9 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertEqual(self.post("erase", {"password": self.credentials["password"], "confirm": "ERASE"}).status_code, 200)
         with closing(store.connect(self.root.name)) as db:
             self.assertEqual(portable.restore(db, io.BytesIO(backup)), 2)
-        self.assertEqual(sorted(i["kind"] for i in self.state()["items"]), ["chat", "journal"])
+        restored = self.state()
+        self.assertEqual([i["kind"] for i in restored["items"]], ["journal"])
+        self.assertEqual(restored["coach"]["conversations"][0]["turns"][0]["question"], "Summarize my week")
         [entry] = self.browser.get("/api/entries?kind=journal").json
         self.assertEqual((entry["mood"], entry["note"], "water" in entry), (4, "Long day", False))
         self.assertEqual(self.browser.get("/api/entries?kind=meal").json, [])
@@ -299,14 +446,13 @@ lab,2026-04-12,CRP,2,mg/L
         self.assertEqual([i["blocks"] for i in self.state()["items"]], [[{"label": "Squat", "sets": 2, "reps": 10, "kg": 0}]] * 2)
 
     def test_offline_mode_and_scope_of_coach(self):
-        self.post("entries", {"kind": "memory", "day": "2026-04-01", "title": "Goal", "note": "Trail preference"})
+        self.edit_memory("Trail preference")
         self.post("entries", {"kind": "record", "day": "2026-04-01", "title": "Private note", "note": "Unshared data"})
         self.post("entries", {"kind": "daily", "day": "2024-04-02", "steps": 1000})
         self.post("entries", {"kind": "daily", "day": "2026-04-02", "steps": 2000})
         with patch("requests.request") as network:
             answer = self.post("ask", {"question": "How many steps?"}).json["answer"]
             self.assertIn("1500 steps", answer)
-            self.assertEqual(self.post("research", {"query": "exercise"}).status_code, 409)
             self.assertEqual(self.post("coros/authorize", {"region": "eu"}).status_code, 409)
             network.assert_not_called()
         with patch.dict(os.environ, {"OPENHEALTH_AI_PROVIDER": "ollama"}), \
@@ -316,6 +462,122 @@ lab,2026-04-12,CRP,2,mg/L
                 prompt = ask.call_args.args[1]
                 self.assertEqual("Trail preference" in prompt, consent)
                 self.assertNotIn("Unshared data", prompt)
+
+    def test_single_profile_tracks_settings_plans_imports_and_legacy_notes(self):
+        with closing(store.connect(self.root.name)) as db, db:
+            for title in ("Terrain", "Equipment"):
+                store.save(db, "memory", "2025-11-01", "Manual", {"title": title, "note": title * 3400})
+        store.initialize(self.root.name)
+        store.initialize(self.root.name)
+        [row] = self.browser.get("/api/entries?kind=memory").json
+        for title in ("Terrain", "Equipment"):
+            self.assertIn(f"### {title}\n\n{title * 3400}", row["note"])
+        self.assertEqual(self.post("entries", row).status_code, 400)
+        self.assertEqual(self.browser.delete("/api/entries/" + row["id"], headers=self.headers).status_code, 409)
+        self.edit_memory("**Always** leave Sundays free.")
+        self.post("profile", {"focus": "Mountain races", "units": "metric", "sleep_goal": 495,
+                              "birth_date": "1999-01-01", "runner": {"target": 145}})
+        self.upload("daily.csv", b"day,sleep,steps\n2025-06-03,460,8888\n")
+        plan = {"start": "2026-04-12", "weeks": 1, "goal": "Run 5K", "level": "Regular",
+                "days": [0, 2], "minutes": 40, "save": True}
+        session = self.post("plan/training", plan).json[0]
+        self.post("plan/schedule", {"plan": session["plan"], "pause": True})
+        doc = self.browser.get("/api/coach/memory.md")
+        self.assertEqual(doc.mimetype, "text/markdown")
+        self.assertEqual(doc.text, self.state()["coach"]["memory"]["markdown"])
+        for fact in ("**Always**", "Mountain races", "8h 15m", "Metric", "target 145", session["title"],
+                     session["plan"], "2 paused", "2025-06-03", "1 daily"):
+            self.assertIn(fact, doc.text)
+        self.assertNotIn("1999-01-01", doc.text)
+        self.post("plan/delete", {"plan": session["plan"]})
+        self.assertNotIn(session["plan"], self.browser.get("/api/coach/memory.md").text)
+
+    def test_conversations_and_memory_survive_restore_and_delete_as_a_unit(self):
+        self.edit_memory("My own note")
+        before = self.state()["coach"]["memory"]
+        uid = self.post("ask", {"question": "I prefer long runs on Saturdays."}).json["conversation"]
+        self.post("ask", {"question": "Remember that I avoid hills.", "conversation": uid})
+        self.assertEqual(self.edit_memory("Stale edit", before["revision"]).status_code, 409)
+        other = self.post("ask", {"question": "What was my sleep like?"}).json["conversation"]
+        path = "/api/coach/conversations/" + uid
+        self.assertEqual(self.browser.put(path, json={"pinned": True, "title": "Weekend"},
+                                          headers=self.headers).status_code, 200)
+        notes = self.state()["coach"]["memory"]["notes"]
+        self.assertNotIn("What was my sleep", notes)
+        self.edit_memory(notes.replace("avoid hills", "avoid steep hills"))
+        response = self.browser.get("/api/export/zip")
+        archive = response.data
+        response.close()
+        with ZipFile(io.BytesIO(archive)) as z:
+            self.assertIn(b"avoid steep hills", z.read("memory.md"))
+        self.post("erase", {"password": self.credentials["password"], "confirm": "ERASE"})
+        self.assertEqual(self.state()["coach"]["conversations"], [])
+        self.assertNotIn("hills", self.browser.get("/api/coach/memory.md").text)
+        with closing(store.connect(self.root.name)) as db:
+            portable.restore(db, io.BytesIO(archive))
+        [chat, second] = self.state()["coach"]["conversations"]
+        self.assertEqual((chat["id"], chat["title"], chat["pinned"], second["id"]), (uid, "Weekend", True, other))
+        self.assertEqual(len(chat["turns"]), 2)
+        self.assertEqual(self.browser.delete(path, headers=self.headers).status_code, 200)
+        state = self.state()["coach"]
+        self.assertEqual([c["id"] for c in state["conversations"]], [other])
+        self.assertNotIn("Saturdays", state["memory"]["notes"])
+        self.assertIn("avoid steep hills", state["memory"]["notes"])
+        self.assertIn("My own note", state["memory"]["notes"])
+        self.assertEqual(self.post("ask", {"conversation": uid, "question": "And today?"}).status_code, 404)
+
+    def test_coach_resolves_multiple_mentions_and_finds_old_records_without_mentions(self):
+        rows = [{"kind": "activity", "sport": "Running", "day": f"2025-01-{n:02}", "duration": 20,
+                 "title": f"Session {n}", "distance": 4} for n in range(1, 27)]
+        rows[0].update(title="Old ridge trail", distance=12, duration=90, avg_hr=143)
+        rows[2]["title"] = "Short run"
+        rows += [{"kind": "daily", "day": "2025-01-01", "sleep": 451, "hrv": 52},
+                 {"kind": "lab", "day": "2025-01-01", "title": "Ferritin", "unit": "ng/mL", "value": 33}]
+        self.assertEqual(self.upload("history.json", json.dumps(rows).encode()).status_code, 200)
+        ids = {i["title"]: "entry:" + i["id"] for i in self.state()["items"]}
+        refs = [ids["Old ridge trail"], ids["Session 2"], "day:2025-01-01"]
+        result = self.post("ask", {"question": "Compare these", "refs": refs}).json
+        for term in ("Old ridge trail", "Session 2", "143 bpm", "52 ms", "7h 31m", "2 activities"):
+            self.assertIn(term, result["answer"])
+        for term in ("Session 26", "Ferritin"):
+            self.assertNotIn(term, result["answer"])
+        follow = self.post("ask", {"conversation": result["conversation"], "question": "What was my HRV?"})
+        self.assertIn("52 ms", follow.json["answer"])
+        for query, expected in (("Which was my longest run?", "Old ridge trail"),
+                                ("My ferritin?", "33 ng/mL"), ("Sleep on 2025-01-01", "7h 31m")):
+            self.assertIn(expected, self.post("ask", {"question": query}).json["answer"])
+        for bad in (["day:2025-01-32"], ["entry:missing"], [f"entry:{result['conversation']}"], "All", [{}]):
+            self.assertIn(self.post("ask", {"question": "Compare", "refs": bad}).status_code, (400, 404))
+
+    def test_coach_uses_live_values_and_can_select_an_overridden_source(self):
+        self.upload("daily.csv", b"day,sleep,hrv\n2026-04-10,460,46\n")
+        original = self.state()["source_rows"][0]
+        day = {"kind": "daily", "day": "2026-04-10", "hrv": 70}
+        self.post("entries", day)
+        chat = self.post("ask", {"question": "Compare HRV", "refs": ["day:2026-04-10", "source:" + original["id"]]}).json
+        self.assertIn("70 ms (Manual)", chat["answer"])
+        self.assertIn("46 ms", chat["answer"])
+        self.post("entries", day | {"hrv": 62})
+        follow = {"conversation": chat["conversation"], "question": "HRV now?"}
+        self.assertIn("62 ms", self.post("ask", follow).json["answer"])
+        self.browser.delete("/api/entries/" + original["id"], headers=self.headers)
+        self.assertEqual(self.post("ask", follow).status_code, 404)
+        self.assertEqual(len(self.state()["coach"]["conversations"][0]["turns"]), 2)
+
+    def test_coach_prefers_upcoming_sessions_and_forgets_only_learned_lines(self):
+        with patch("openhealth.model.today", return_value="2026-04-12"):
+            self.post("entries", {"kind": "activity", "day": "2026-04-12", "sport": "Running", "duration": 30})
+            for day, title, paused in (("2026-04-13", "Paused run", True), ("2026-04-15", "Easy run", False)):
+                self.post("entries", {"kind": "scheduled", "day": day, "sport": "Running", "duration": 15,
+                                      "title": title, "paused": paused})
+            self.assertIn("Easy run", self.post("ask", {"question": "What is my next workout?"}).json["answer"])
+        self.edit_memory("Keep this line")
+        a = self.post("ask", {"question": "I prefer 5.5 km loops."}).json["conversation"]
+        self.post("ask", {"question": "Remember that I prefer 5.5 km loops."})
+        self.browser.delete("/api/coach/conversations/" + a, headers=self.headers)
+        self.assertEqual(self.state()["coach"]["memory"]["notes"].count("5.5 km loops"), 1)
+        self.post("ask", {"question": "Forget that I prefer 5.5 km loops"})
+        self.assertEqual(self.state()["coach"]["memory"]["notes"], "Keep this line")
 
 
 class ScoreTest(unittest.TestCase):

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
-from openhealth import coros, create_app, model, providers, running, store
+from openhealth import coach, connectors, coros, create_app, model, providers, running, store
 
 
 class MeasurementTests(unittest.TestCase):
@@ -133,6 +133,120 @@ class VaultIntegrationTests(unittest.TestCase):
         self.assertFalse(self.connect("off").json["ai"])
         self.assertEqual(self.post("ask", ask | {"consent": True}).status_code, 409)
 
+    def test_overview_uses_the_saved_system_prompt_and_only_the_selected_days_context(self):
+        self.connect()
+        self.post("profile", {"birth_date": "1990-06-01", "focus": "Build endurance"})
+        self.post("ask", {"question": "Remember that I prefer private mornings."})
+        for day, steps in (("2026-02-01", 850), ("2026-04-01", 4000), ("2026-04-07", 6000),
+                           ("2026-04-08", 1800), ("2026-04-09", 9900)):
+            self.post("entries", {"kind": "daily", "day": day, "steps": steps})
+        self.post("entries", {"kind": "journal", "day": "2026-04-08", "note": "Dear diary"})
+        self.post("entries", {"kind": "activity", "day": "2026-04-08", "sport": "Running", "duration": 25,
+                              "title": "Home address", "note": "Private route", "trace": [[0, 100, 10, 35, 38]]})
+        self.post("entries", {"kind": "record", "day": "2026-04-08", "title": "Private record"})
+        before = self.c.get("/api/state").json
+        overview = before["overview"]
+        args = {"provider": "anthropic", "day": "2026-04-08", "revision": overview["revision"]}
+        result = {"content": [{"type": "text", "text": "A daily overview."}]}
+        with patch("openhealth.services.request_json", return_value=result) as call:
+            self.assertEqual(self.post("coach/overview", args).status_code, 403)
+            args["consent"] = True
+            self.assertEqual(self.post("coach/overview", args | {"day": "2026-04-05"}).status_code, 422)
+            call.assert_not_called()
+            self.assertEqual(self.post("coach/overview", args).json["text"], "A daily overview.")
+            body = call.call_args.kwargs["json"]
+            self.assertEqual(body["system"], overview["default_prompt"])
+            [message] = body["messages"]
+            raw = message["content"][0]["text"]
+            prompt = json.loads(raw)
+            self.assertEqual(prompt["readings"]["steps"], 1800)
+            self.assertEqual(prompt["previous_7_days"]["steps"], {"mean": 5000, "days": 2})
+            self.assertEqual(prompt["workouts"], [{"kind": "activity", "sport": "Running", "duration": 25}])
+            for private in ("Test", "1990-06-01", "private mornings", "Dear diary", "Home address", "Private",
+                            self.secret, "trace"):
+                self.assertNotIn(private, raw)
+            custom = "Write two lines about steps only.\nUse a relaxed tone."
+            self.post("profile", {"overview_prompt": custom})
+            self.post("profile", {"theme": "dark"})
+            updated = self.c.get("/api/state").json
+            self.assertFalse(updated["overview"]["summaries"])
+            self.assertEqual(updated["coach"]["conversations"], before["coach"]["conversations"])
+            self.assertEqual(updated["coach"]["memory"]["notes"], before["coach"]["memory"]["notes"])
+            self.assertEqual(self.post("coach/overview", args).status_code, 409)
+            args["revision"] = updated["overview"]["revision"]
+            self.assertEqual(self.post("coach/overview", args).status_code, 200)
+            self.assertEqual(call.call_args.kwargs["json"]["system"], custom)
+            self.assertEqual(call.call_count, 2)
+        self.assertEqual(self.post("profile", {"overview_prompt": "x" * 8001}).status_code, 400)
+        self.assertEqual(self.c.get("/api/sample").json["profile"]["overview_prompt"], "")
+
+    def test_coach_and_overview_follow_device_source_preferences(self):
+        self.connect()
+        day = "2026-04-08"
+        with closing(store.connect(self.root)) as db, db:
+            store.save(db, "daily", day, "Garmin", {"steps": 3100})
+            store.save(db, "daily", day, "Intervals.icu", {"steps": 6500})
+        with patch.object(connectors.get("garmin"), "connected", return_value=True):
+            state = self.c.get("/api/state").json
+            doc = self.c.get("/api/coach/memory.md").text
+            self.assertEqual(doc, state["coach"]["memory"]["markdown"])
+            self.assertIn("Garmin: connected", doc)
+            self.assertIn("COROS: not connected", doc)
+            self.assertNotIn("Garmin: connected", self.c.get("/api/sample").json["coach"]["memory"]["markdown"])
+        args = {"provider": "anthropic", "consent": True, "day": day, "revision": state["overview"]["revision"]}
+        with patch("openhealth.services.generate", return_value="Daily summary") as generate:
+            self.assertEqual(self.post("coach/overview", args).status_code, 200)
+            self.assertEqual(json.loads(generate.call_args.args[2])["readings"]["steps"], 3100)
+            self.post("profile", {"source_preferences": {"steps": "Intervals.icu"}})
+            updated = self.c.get("/api/state").json
+            self.assertFalse(updated["overview"]["summaries"])
+            args["revision"] = updated["overview"]["revision"]
+            self.assertEqual(self.post("coach/overview", args).status_code, 200)
+            self.assertEqual(json.loads(generate.call_args.args[2])["readings"]["steps"], 6500)
+        answer = self.post("ask", {"question": "Steps?", "refs": ["day:" + day]}).json["answer"]
+        self.assertIn("6500 steps (Intervals.icu)", answer)
+
+    def test_automatic_overview_is_opt_in_today_only_and_not_repeated_on_reload(self):
+        self.connect()
+        state = self.c.get("/api/state").json
+        day, overview = state["today"], state["overview"]
+        self.post("entries", {"day": day, "kind": "daily", "sleep": 453})
+        args = {"day": day, "provider": "anthropic", "revision": overview["revision"], "automatic": True}
+        settings = {"overview_auto": True, "overview_target": overview["target"]}
+        with patch("openhealth.services.generate", return_value="A good night.") as generate:
+            self.assertEqual(self.post("coach/overview", args).status_code, 403)
+            self.assertEqual(self.post("profile", settings).status_code, 403)
+            self.assertEqual(self.post("profile", settings | {"consent": True}).status_code, 200)
+            self.assertEqual(self.post("coach/overview", args | {"day": "2022-12-31"}).status_code, 403)
+            with patch.dict(os.environ, {"OPENHEALTH_OFFLINE": "1"}):
+                self.assertEqual(self.post("coach/overview", args).status_code, 403)
+            generate.assert_not_called()
+            summary = self.post("coach/overview", args).json
+            self.assertEqual(self.c.get("/api/state").json["overview"]["summaries"][day], summary)
+            self.assertEqual(self.post("coach/overview", args).json, summary)
+            self.assertEqual(self.post("coach/overview", args | {"automatic": False}).status_code, 403)
+            generate.assert_called_once()
+        self.connect("openai")
+        changed = self.c.get("/api/state").json["overview"]
+        self.assertFalse(changed["automatic"])
+        self.assertFalse(changed["summaries"])
+        self.assertEqual(self.post("profile", settings | {"consent": True}).status_code, 403)
+
+    def test_failed_automatic_overview_requires_a_manual_retry(self):
+        self.connect()
+        state = self.c.get("/api/state").json
+        day, overview = state["today"], state["overview"]
+        self.post("entries", {"day": day, "kind": "daily", "steps": 120})
+        self.post("profile", {"overview_auto": True, "overview_target": overview["target"], "consent": True})
+        args = {"day": day, "provider": "anthropic", "revision": overview["revision"], "automatic": True}
+        with patch("openhealth.services.generate", side_effect=model.Problem("Provider unavailable.", 502)) as generate:
+            self.assertEqual(self.post("coach/overview", args).status_code, 502)
+            self.assertEqual(self.post("coach/overview", args).status_code, 409)
+            generate.assert_called_once()
+        with patch("openhealth.services.generate", return_value="Retry worked."):
+            retry = self.post("coach/overview", args | {"automatic": False, "consent": True})
+            self.assertEqual(retry.json["text"], "Retry worked.")
+
     def test_claude_structured_weekly_plan(self):
         self.connect()
         slot = {"title": "Easy hour", "note": "Keep it relaxed", "steps": [{"label": "Jog", "share": 3}, {"label": "Walk", "share": 1}]}
@@ -146,6 +260,80 @@ class VaultIntegrationTests(unittest.TestCase):
             self.assertFalse(call.call_args.kwargs["json"]["output_config"]["format"]["schema"]["additionalProperties"])
             self.assertEqual(self.post("plan/training", args | {"save": True, "preview": preview}).json, preview)
             self.assertEqual(call.call_count, 1)
+
+    def test_coach_limits_context_to_selected_data_and_same_conversation(self):
+        self.connect()
+        activity = self.post("entries", {"day": "2025-04-20", "kind": "activity", "title": "Ridge loop",
+            "sport": "Running", "duration": 56, "laps": [{"seconds": 170}], "note": "Windy trail",
+            "provider_id": "garmin:123456789",
+            "trace": [[0, 120, 45, 35.73547, -121.75878], [12, 152, 50, 35.73548, -121.75879]]}).json
+        self.post("entries", {"day": "2025-04-20", "kind": "lab", "title": "Ferritin", "unit": "ng/mL", "value": 41})
+        self.post("entries", {"day": "2025-04-20", "kind": "journal", "mood": 4, "note": "Journal text"})
+        self.post("ask", {"question": "Remember private preference"})
+        ask = {"mode": "anthropic", "consent": True, "question": "Review this", "refs": ["entry:" + activity["id"]]}
+        with patch("openhealth.services.generate", return_value="My opinion") as call:
+            uid = self.post("ask", ask).json["conversation"]
+            context = call.call_args.args[2]
+            for term in ("Ridge loop", "Windy trail", '"seconds":170', "sample_ranges"):
+                self.assertIn(term, context)
+            for term in ("Ferritin", "35.73547", "-121.75878", "private preference", activity["id"], "garmin:123456789", self.secret):
+                self.assertNotIn(term, context)
+            self.post("ask", ask | {"question": "Unrelated chat"})
+            self.assertEqual(call.call_args.kwargs["history"], [])
+            self.post("ask", ask | {"question": "What went well?", "conversation": uid, "memory": True})
+            self.assertIn("private preference", call.call_args.args[2])
+            self.assertEqual([m["content"] for m in call.call_args.kwargs["history"]], ["Review this", "My opinion"])
+            self.post("ask", ask | {"conversation": uid, "refs": []})
+            self.assertEqual(call.call_args.kwargs["history"], [])
+            self.assertNotIn("Windy trail", call.call_args.args[2])
+            self.assertNotIn("Ferritin", call.call_args.args[2])
+            self.assertNotIn("mood", call.call_args.args[2])
+        self.assertNotIn("My opinion", self.c.get("/api/coach/memory.md").text)
+
+    def test_coach_model_lookups_respect_dates_privacy_and_failure_atomicity(self):
+        self.connect()
+        for day, value in (("2024-03-01", 100), ("2025-06-01", 17), ("2025-09-03", 25)):
+            self.post("entries", {"day": day, "kind": "lab", "title": "Ferritin", "unit": "ng/mL", "value": value})
+        ask = {"mode": "anthropic", "question": "How did my labs change?", "from": "2025-01-01", "consent": True}
+        lookup = json.dumps({"lookups": [{"kind": "lab", "search": "Ferritin", "order": "highest", "metric": "value"}]})
+        with patch("openhealth.services.generate", return_value=lookup) as call:
+            self.assertEqual(self.post("ask", ask).status_code, 422)
+            self.assertNotIn("Ferritin", call.call_args.args[2])
+            call.assert_called_once()
+        self.assertEqual(self.c.get("/api/coach").json["conversations"], [])
+        with patch("openhealth.services.generate", side_effect=[lookup, "The highest value was in September."]) as call:
+            self.assertIn("September", self.post("ask", ask | {"private": True}).json["answer"])
+            result = json.loads(call.call_args.args[2].split("\nUser question:")[0])["results"][0]
+            self.assertEqual(result["count"], 2)
+            self.assertEqual(result["value"]["mean"], 21)
+            self.assertEqual(result["examples"][0]["day"], "2025-09-03")
+            self.assertEqual(call.call_count, 2)
+
+    def test_deleting_a_chat_while_waiting_for_a_model_does_not_revive_it(self):
+        self.connect()
+        uid = self.post("ask", {"question": "Review my week"}).json["conversation"]
+
+        def remove(*args, **kwargs):
+            with closing(store.connect(self.root)) as other:
+                coach.delete_conversation(other, uid)
+            return "Late reply"
+
+        with patch("openhealth.services.generate", side_effect=remove):
+            response = self.post("ask", {"conversation": uid, "mode": "anthropic", "consent": True,
+                                         "question": "I prefer short workouts. How did I do?"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.c.get("/api/coach").json["conversations"], [])
+        self.assertNotIn("short workouts", self.c.get("/api/coach/memory.md").text)
+
+    def test_model_can_select_but_not_author_a_memory_note(self):
+        self.connect()
+        fact = "My work schedule leaves Saturday for trail runs."
+        ask = {"mode": "anthropic", "consent": True, "question": fact + " What could I do?"}
+        with patch("openhealth.services.generate", return_value=json.dumps({"answer": "Consider a walk.", "remember": 1})):
+            self.assertEqual(self.post("ask", ask).json["answer"], "Consider a walk.")
+        with patch("openhealth.services.generate", return_value=json.dumps({"answer": "OK", "remember": "Guess"})):
+            self.assertEqual(self.post("ask", ask).status_code, 502)
+        self.assertEqual(self.c.get("/api/coach").json["memory"]["notes"], "- " + fact)
 
     def test_native_gemini_and_compatible_text_routes(self):
         for name in ("openai", "gemini", "mistral", "xai", "groq", "deepseek", "openrouter", "azure", "compatible"):

@@ -5,7 +5,7 @@ import shutil
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import store
+from . import coach, connectors, store
 from .insights import summarize
 from .model import DAILY, Problem, profile, retired
 
@@ -24,7 +24,7 @@ def bundle(db):
     with db:
         db.execute("BEGIN")
         settings = store.get(db, "profile")
-        entries = [store.item(r, private=True) for r in db.execute("SELECT * FROM entries ORDER BY day, rowid")]
+        entries = [store.item(r, private=True) for r in db.execute("SELECT * FROM entries ORDER BY rowid")]
         files = [dict(f) for f in db.execute("SELECT rowid,sha,name,category,created,size FROM files")]
         with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=3) as z:
             for f in files:
@@ -34,6 +34,7 @@ def bundle(db):
                     shutil.copyfileobj(blob, dest, length=1024 * 1024)
             z.writestr("openhealth.json", store.encoded({"version": 1, "profile": settings, "entries": entries,
                                                         "files": files, "created": store.now()}))
+            z.writestr("memory.md", coach.memory(entries, settings, coach.device_status(db))["markdown"])
             z.writestr("daily.csv", daily_csv(summarize(entries, settings)[0]))
             z.writestr("history.json", store.encoded([dict(r) for r in db.execute("SELECT * FROM runs")]))
     target.seek(0)
@@ -46,8 +47,8 @@ def restore(db, path):
         for table in ("entries", "files", "clients", "runs"):
             if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise Problem("Restore requires an empty, disconnected vault.")
-        if store.get(db, "coros") or not store.get(db, "owner"):
-            raise Problem("Create an empty vault first. Do not connect COROS before restoring.")
+        if connectors.any_connected(db) or not store.get(db, "owner"):
+            raise Problem("Create an empty vault first. Disconnect all devices before restoring.")
         manifest = json.loads(z.read("openhealth.json"))
         if manifest.get("version") != 1:
             raise Problem("Unsupported backup version.")
@@ -66,6 +67,7 @@ def restore(db, path):
             if outcome != "added":
                 raise Problem("Duplicate entry in backup.")
             db.execute("UPDATE entries SET id=?,updated=? WHERE id=?", (row["id"], row["updated"], uid))
+        store.consolidate_memory(db)
         db.executemany("""INSERT INTO runs(id,source,started,ended,status,added,changed,unchanged,detail,file)
                           VALUES(:id,:source,:started,:ended,:status,:added,:changed,:unchanged,:detail,:file)""",
                        json.loads(z.read("history.json")))

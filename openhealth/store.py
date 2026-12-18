@@ -4,11 +4,13 @@ import os
 import secrets
 import shutil
 import sqlite3
+import sys
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+from platformdirs import user_data_path
 from werkzeug.utils import secure_filename
 
 from .model import DEFAULTS, Problem, clean, text, valid_day
@@ -18,8 +20,25 @@ def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
 def encoded(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def data_directory():
+    if configured := os.environ.get("OPENHEALTH_DATA"):
+        return Path(configured).expanduser().resolve()
+    name = "OpenHealth" if sys.platform in ("win32", "darwin") else "openhealth"
+    default = user_data_path(name, appauthor=False).resolve()
+    legacy = (Path.cwd() / "data").resolve()
+    if legacy != default and (legacy / "openhealth.sqlite3").is_file():
+        if (default / "openhealth.sqlite3").is_file():
+            raise RuntimeError(f"Two vaults found. Set OPENHEALTH_DATA to {legacy} or {default}.")
+        return legacy
+    return default
 
 
 def connect(folder):
@@ -64,6 +83,7 @@ def initialize(folder):
         """)
         db.execute("UPDATE runs SET status='error', ended=?, detail='Server stopped during sync.' "
                    "WHERE status='running'", (now(),))
+        consolidate_memory(db)
     return secret
 
 
@@ -96,6 +116,16 @@ def item(row, private=False):
     return {key: row[key] for key in fields} | json.loads(row["body"])
 
 
+def rows(db, *, traces=False):
+    result = []
+    for r in db.execute("SELECT * FROM entries ORDER BY rowid DESC"):
+        entry = item(r)
+        if not traces and "trace" in entry:
+            entry["trace"] = bool(entry["trace"])
+        result.append(entry)
+    return result
+
+
 def find(db, uid):
     row = db.execute("SELECT * FROM entries WHERE id=?", (uid,)).fetchone()
     if not row:
@@ -103,7 +133,18 @@ def find(db, uid):
     return row
 
 
-def save(db, kind, day, source, data, *, external=None, file=None, replace_id=None, merge=False):
+def consolidate_memory(db):
+    """Fold legacy notes into one editable document. Uploaded originals remain in the file archive."""
+    notes = [item(r, private=True) for r in db.execute("SELECT * FROM entries WHERE kind='memory' ORDER BY rowid")]
+    if not notes or (len(notes) == 1 and notes[0]["external"] == "memory.md"):
+        return
+    body = "\n\n".join(f"### {i['title']}\n\n{i['note']}" for i in notes)
+    db.execute("DELETE FROM entries WHERE kind='memory'")
+    save(db, "memory", max(i["day"] for i in notes), "Manual",
+         {"title": "memory.md", "note": body}, external="memory.md")
+
+
+def save(db, kind, day, source, data, *, external=None, file=None, replace_id=None, insert_id=None, merge=False):
     day = valid_day(day)
     body = clean(kind, data)
     if kind in ("daily", "journal"):
@@ -138,7 +179,7 @@ def save(db, kind, day, source, data, *, external=None, file=None, replace_id=No
         except sqlite3.IntegrityError:
             raise Problem("A record for that day already exists.", 409) from None
         return old["id"], "changed"
-    uid = secrets.token_hex(12)
+    uid = insert_id or secrets.token_hex(12)
     db.execute("INSERT INTO entries(id,day,kind,source,external,body,updated,file) VALUES(?,?,?,?,?,?,?,?)",
                (uid, day, kind, text(source, "Source"), text(external or uid, "Identifier", 500),
                 encoded(body), now(), file))

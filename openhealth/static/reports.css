@@ -26,7 +26,7 @@
 .report-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
 .report-stats .panel { display: grid; align-content: start; gap: 7px; padding: 19px var(--pad) }
 .report-stats .sport-num { font-size: clamp(var(--text-7xl), 3.89vw, var(--text-display)) }
-.report-stats .improved .sport-num { color: var(--brand) }
+.report-stats .improved .sport-num { color: var(--positive) }
 .report-stats .panel > span, .runner-metric > div > span, .load-stats span { font-weight: var(--w-medium); color: var(--key) }
 .runner-cards .panel { display: flex; flex-direction: column }
 .runner-cards .section-title { margin-bottom: 12px }

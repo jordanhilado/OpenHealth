@@ -1,36 +1,19 @@
-/* Dark appearance: <html class="dark">, chosen in Settings → Appearance and applied by theme.js.
-   Only tokens change here; components read them from style.css. */
+/* Depth and elevation reverse in dark mode. Palette colors live in palettes.css. */
 :root.dark {
   color-scheme: dark;
-  --bg: #1f2023; --surface: #2c2f38; --raised: #383b46; --hover: #42454f;
   --line: #ffffff14; --line-2: #ffffff26;
-  --ink: #fff; --key: #dcdee5; --muted: #a6a9b5; --soft: #979aa6; --on-ink: #1a1b1f;
-  --bezel-hi: #4a4b58; --bezel-lo: #3c3d49; --groove: #2a2c35; --seg-on: #4c4e5b;
-  --brand: #b4e86a; --danger: #d8455b;
-  --tone: #8fd13f; --deep: #b9ea74; --tint: #8fd13f26;
-  --trend-ink: #fff; --bar: #8f96ee; --axis: #a6a9b5; --guide: #ffffff1f;
-  --series-1: #8fd13f; --series-2: #f5b942; --series-3: #9aa1f2; --series-4: #5ea8f7;
-  --road: #5ea8f7; --trail: #f5b942; --treadmill: #8fd13f; --excluded: #7d808c;
-  --season-1: #55598f; --season-2: #6f6ce4; --season-3: #99a3f1; --season-4: #d6dcfb;
-  --stage-deep: #6864e0; --stage-light: #aab2f4; --stage-rem: #5ea8f7; --stage-awake: #f5b942;
-  --tip-bg: #383b46; --tip-ink: #cfd1da; --warn-bg: #4a3b1c; --warn-ink: #fbd58a; --error-bg: #4d262d; --error-ink: #ffadb9;
+  --on-ink: var(--bg); --guide: #ffffff26; --ring-mix: 65%;
+  --muted: color-mix(in srgb, var(--ink) 74%, var(--surface));
+  --soft: color-mix(in srgb, var(--ink) 70%, var(--surface));
+  --stage-deep: color-mix(in srgb, var(--series-3) 78%, var(--surface));
+  --stage-light: color-mix(in srgb, var(--series-3) 70%, var(--ink));
+  --bezel-hi: color-mix(in srgb, var(--surface) 84%, var(--ink)); --bezel-lo: var(--raised);
+  --seg-on: var(--bezel-hi);
   --sheen: linear-gradient(#ffffff0f, #fff0 130px);
   --depth-card: inset 0 1px 0 #ffffff1c, inset 0 0 0 1px #ffffff0a, inset 0 -1px 0 #00000033, 0 1px 2px #00000047, 0 18px 32px -14px #000000b8;
   --depth-lift: inset 0 1px 0 #ffffff29, inset 0 0 0 1px #ffffff0f, inset 0 -1px 0 #00000033, 0 2px 4px #00000052, 0 26px 40px -14px #000000d6;
   --depth-tile: inset 0 1px 0 #ffffff17, inset 0 -1px 0 #00000026, 0 1px 2px #0000003d;
   --depth-control: inset 0 1px 0 #ffffff14, 0 1px 2px #00000047;
   --depth-dialog: 0 -1px 0 #ffffff1f, 0 0 0 1px #ffffff0a, 0 2px 4px #00000052, 0 44px 90px -20px #000000d9;
-  color: var(--ink); background: var(--bg);
 }
-.dark .teal { --tone: #8fd13f; --deep: #b9ea74; --tint: #8fd13f26 }
-.dark .blue { --tone: #5ea8f7; --deep: #9cc9fb; --tint: #5ea8f726 }
-.dark .purple { --tone: #9aa1f2; --deep: #bfc4f8; --tint: #9aa1f22b }
-.dark .orange { --tone: #f5b942; --deep: #fbd58a; --tint: #f5b94226 }
-.dark .rose { --tone: #f47385; --deep: #ffadb9; --tint: #f4738526 }
-.dark .neutral { --tone: #a6a9b5; --deep: #cfd1da; --tint: #ffffff14 }
-.dark .delta { color: #b9ea74; background: #8fd13f26 }
-.dark .delta.warn { color: #fbd58a; background: #f5b94226 }
-.dark .delta.flat { color: var(--muted); background: var(--raised) }
-.dark .hatch-base { fill: #8f6f33 }
-.dark .hatch-stripe { fill: #b3924f }
 .dark dialog::backdrop { background: #0b0c0ea6 }

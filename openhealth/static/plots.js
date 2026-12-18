@@ -129,7 +129,7 @@ function dateAxis(x, start, end, bottom, width) {
 function eventMarks(events, x, start, end, top, bottom, right, small = false) {
   let last = -Infinity
   return events.filter(e => e.t >= start && e.t <= end).map(e => {
-    const pos = x(e.t), color = e.category === 'Illness' ? '#f47385' : e.category === 'Race' ? 'var(--trail)' : 'var(--excluded)'
+    const pos = x(e.t), color = e.category === 'Illness' ? 'var(--series-5)' : e.category === 'Race' ? 'var(--trail)' : 'var(--excluded)'
     const anchor = pos > right - 135 ? 'end' : 'start'
     const show = !small && pos > last + 125
     if (show) last = pos
@@ -190,7 +190,7 @@ export function scatterPlot(report, cfg, width, drift = false, compact = false) 
   svg += eventMarks(report.events, x, start, end, top - 9, bottom, right, compact)
   const hits = rows.map(r => ({ x: x(r.t), y: y(r.value), text: drift ?
     [r.name, `${fullDate(r.day)} · ${r.race ? 'Race' : 'Training'}`, `${fmt(r.minutes)} steady min · ${fmt(convert(r.miles, 'mi'), 2)} ${unitLabel('mi')}`, `Drift ${fmt(r.value, 2)}%`] : runTip(r, cfg) }))
-  svg += '<g opacity=".78">' + rows.map((r, i) => {
+  svg += '<g opacity=".9">' + rows.map((r, i) => {
     const type = drift ? (r.race ? 'race' : 'road') : r.excluded ? 'ring' : r.type
     return marker(hits[i].x, hits[i].y, type, type === 'ring' ? colors.excluded : type === 'race' ? colors.trail : colors[type], compact ? 2.65 : 4)
   }).join('') + '</g>' + medianLine(trend, x, y, compact)
@@ -209,7 +209,7 @@ export function seasonPlot(periods, cfg, width) {
     svg += line(pos, top, pos, bottom, 'guide') + label(pos, bottom + 22, paceText(sec / (us() ? 1.609344 : 1)))
   }
   for (const p of periods) {
-    svg += '<g opacity=".72">'
+    svg += '<g opacity=".9">'
     for (const a of p.runs) {
       if (a.hr < 125 || a.hr > 185 || a.gap < 2.7 || a.gap > 4.75) continue
       const hit = { x: x(a.gap), y: y(a.hr), text: [p.label, ...runTip(a, cfg)] }

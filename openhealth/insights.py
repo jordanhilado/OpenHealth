@@ -87,8 +87,29 @@ def panel_drafts(items, profile):
     return drafts
 
 
-def priority(source):
-    return {"Manual": 10, "COROS": 9, "FIT": 8, "TCX": 7, "GPX": 6, "Apple Health": 4}.get(source, 5)
+FIELD_CATEGORY = {
+    **{k: "sleep" for k in ("sleep", "deep", "rem", "light", "awake", "sleep_score", "sleep_hr_min")},
+    **{k: "hrv_rhr" for k in ("hrv", "rhr", "hr", "stress", "recovery", "spo2", "respiration")},
+    **{k: "steps" for k in ("steps", "distance", "kcal", "exercise")},
+    **{k: "body" for k in ("weight", "vo2", "glucose", "load")},
+}
+DEFAULT_PRIORITY = {
+    "Manual": 100, "COROS": 90, "Garmin": 90, "FIT": 80, "TCX": 70, "GPX": 60,
+    "Intervals.icu": 55, "Apple Health": 40,
+}
+
+
+def priority(source, profile=None, category=None):
+    if source == "Manual":
+        return 1000
+    if profile:
+        prefs = profile.get("source_preferences") or {}
+        if category and prefs.get(category) == source:
+            return 950
+        order = profile.get("source_priority") or []
+        if source in order:
+            return 900 - order.index(source)
+    return DEFAULT_PRIORITY.get(source, 50)
 
 
 def sport_key(sport):
@@ -103,6 +124,8 @@ def sport_key(sport):
 def same_session(a, b):
     if a["source"] == b["source"]:
         return False
+    if a.get("provider_id") and b.get("provider_id"):
+        return a["provider_id"] == b["provider_id"]
     if a.get("coros_id") and b.get("coros_id"):  # a COROS summary and its original file
         return a["coros_id"] == b["coros_id"]
     same_sport = sport_key(a["sport"]) == sport_key(b["sport"])
@@ -154,31 +177,39 @@ def score(day, history, goal):
 
 def summarize(rows, profile):
     days = {}
+    daily_rank = {}
     activities = defaultdict(list)
     other = []
     duplicates = 0
     # A single source supplies each daily field. Never sum overlapping device totals.
     for row in sorted(rows, key=lambda r: ("gap_mps" in r, "power20" in r, bool(r.get("trace")),
-                                           priority(r["source"]), r.get("updated", "")), reverse=True):
+                                           priority(r["source"], profile, "activity" if r["kind"] == "activity" else None),
+                                           r.get("updated", "")), reverse=True):
         if retired(row):
             continue
         row = row.copy()
         kind, day = row["kind"], row["day"]
         if kind == "daily":
             target = days.setdefault(day, {"day": day, "sources": {}})
+            ranks = daily_rank.setdefault(day, {})
             for key in DAILY.keys() & row.keys():
-                if key not in target:
+                rank = (priority(row["source"], profile, FIELD_CATEGORY.get(key)), row.get("updated", ""))
+                if key not in target or rank > ranks[key]:
                     target[key] = row[key]
                     target["sources"][key] = row["source"]
-                    if key == "steps" and "step_hours" in row:
-                        target["step_hours"] = row["step_hours"]
+                    ranks[key] = rank
+                    if key == "steps":
+                        if "step_hours" in row:
+                            target["step_hours"] = row["step_hours"]
+                        else:
+                            target.pop("step_hours", None)
         elif kind == "activity":
             match = next((a for a in activities[day] if same_session(a, row)), None)
             if match:
                 duplicates += 1
                 match.setdefault("also", []).append(row["source"])
                 for k in ("avg_hr", "max_hr", "kcal", "cadence", "power", "elevation", "distance", "effort",
-                          "best_efforts", "elapsed_seconds", "weighted_power", "power20", "title", "coros_id"):
+                          "best_efforts", "elapsed_seconds", "weighted_power", "power20", "title", "coros_id", "provider_id"):
                     if k in row:
                         match.setdefault(k, row[k])
                 if row.get("race"):
@@ -237,11 +268,13 @@ METRICS = {
     "respiration": ("Breathing rate", "/min"), "weight": ("Weight", "kg"),
     "glucose": ("Blood glucose", "mg/dL"), "kcal": ("Active energy", "kcal"),
     "sleep_score": ("Sleep score", "%"), "deep": ("Deep sleep", "min"), "rem": ("REM", "min"),
+    "light": ("Light sleep", "min"), "awake": ("Awake", "min"), "exercise": ("Exercise", "min"),
+    "load": ("Device training load", "AU"), "distance": ("Daily distance", "km"),
     "mood": ("Mood", "/5"),
 }
 
 
-DURATIONS = {"sleep", "deep", "rem"}  # stored in minutes, always written as Xh Ym
+DURATIONS = {"sleep", "deep", "rem", "light", "awake", "training", "exercise"}
 
 
 def hours_minutes(minutes):
@@ -273,31 +306,59 @@ def correlation(days, x, y):
     return {"r": round(r, 2), "n": len(pairs)}
 
 
-def local_answer(question, days, items, focus):
+def metric_keys(question):
     q = question.lower()
-    stats = statistics(days)
-    aliases = {"rhr": ("resting",), "hr": ("heart rate",), "training": ("fitness", "workout", "running"),
-               "workout_km": ("distance",), "effort_load": ("load",), "spo2": ("oxygen",), "kcal": ("calories",)}
+    aliases = {"rhr": ("resting",), "hr": ("heart rate", "pulse"), "hrv": ("heart rate variability",),
+               "sleep_hr_min": ("sleeping heart rate", "sleep low", "sleeping hr"),
+               "training": ("fitness", "workout", "running"), "sleep_score": ("sleep score",),
+               "workout_km": ("distance", "mileage"), "effort_load": ("load",), "spo2": ("oxygen",),
+               "kcal": ("calories",), "respiration": ("breathing",)}
     keys = [k for k in METRICS if re.search(rf"\b{re.escape(k)}\b", q)
             or any(a in q for a in aliases.get(k, ()))]
-    if "rhr" in keys and "hr" in keys:
+    if "hr" in keys and ("rhr" in keys or "sleep_hr_min" in keys or "heart rate variability" in q):
         keys.remove("hr")
+    return keys
+
+
+def measurement(key, value, us, suffix=True):
+    if key in DURATIONS:
+        return hours_minutes(value)
+    unit = METRICS[key][1]
+    if us and unit == "km":
+        value, unit = round(value / 1.609344, 2), "mi"
+    elif us and unit == "kg":
+        value, unit = round(value * 2.2046226, 1), "lb"
+    return f"{value:g} {unit}" if suffix else f"{value:g}"
+
+
+def local_answer(question, days, items, focus, *, us=False):
+    q = question.lower()
+    stats = statistics(days)
+    keys = metric_keys(question)
     if any(term in q for term in ("summary", "report", "summarize my week", "summarize my month")):
         keys = [k for k in ("recovery", "sleep", "hrv", "steps", "training", "mood") if k in stats]
     if not keys:
         keys = [k for k in ("recovery", "sleep", "hrv", "steps", "training") if k in stats][:3]
-    result = [f'{days[0]["day"]} to {days[-1]["day"]} | {len(days)} days with data' if days else
-              "No watch measurements in this range. Import a file, sync COROS or widen the dates."]
+    result = [f'{days[0]["day"]} to {days[-1]["day"]} | {len(days)} {"day" if len(days) == 1 else "days"} with data' if days else
+              "No watch measurements in this range. Import a file, sync a device or widen the dates."]
     for k in keys[:7]:
-        name, unit = METRICS[k]
+        name = METRICS[k][0]
         if k not in stats:
             result.append(f"{name}: no readings.")
             continue
         s = stats[k]
-        v = hours_minutes if k in DURATIONS else (lambda x: f"{x:g} {unit}")
-        r = hours_minutes if k in DURATIONS else (lambda x: f"{x:g}")
-        result.append(f'{name}: {v(s["mean"])} on average across {s["days"]} days '
-                      f'(range {r(s["min"])} to {r(s["max"])}). Latest: {v(s["last"][1])} on {s["last"][0]}.')
+        if s["days"] == 1:
+            result.append(f'{name}: {measurement(k, s["mean"], us)} on {s["last"][0]}.')
+            continue
+        result.append(f'{name}: {measurement(k, s["mean"], us)} on average across {s["days"]} days '
+                      f'(range {measurement(k, s["min"], us, False)} to {measurement(k, s["max"], us, False)}). '
+                      f'Latest: {measurement(k, s["last"][1], us)} on {s["last"][0]}.')
+        if k in ("steps", "kcal", "distance", "training", "workout_km", "exercise") and re.search(r"\b(total|how many|how much)\b", q):
+            result.append(f'Recorded total: {measurement(k, sum(d[k] for d in days if k in d), us)}.')
+        if any(word in q for word in ("highest", "lowest", "most", "least", "longest", "shortest")):
+            high = any(word in q for word in ("highest", "most", "longest"))
+            best = (max if high else min)((d for d in days if k in d), key=lambda d: d[k])
+            result.append(f'{"Highest" if high else "Lowest"} {name}: {measurement(k, best[k], us)} on {best["day"]}.')
     if len(keys) >= 2:
         pair = correlation(days, *keys[:2])
         if pair:

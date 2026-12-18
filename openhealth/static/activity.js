@@ -204,34 +204,36 @@ function recoveryCurve(bpm) {
     <div class="act-axis"><span>Stop</span><span>${clock(bpm.length / 2)}</span><span>${clock(bpm.length)}</span></div></div>`
 }
 
-function corosPanel(a, d, hasTrace) {
+function providerPanel(a, d, hasTrace) {
   if (!d.available) return ''
+  const name = d.provider || a.source || 'Provider'
   const summary = (d.summary || []).filter(([k]) => !/^(Workout Time|Distance|Calories)$/i.test(k))
   const info = (d.info || []).filter(([, v]) => !/not available/i.test(v))
-  return `${summary.length ? `<section class="act-section"><h3>COROS analysis${d.location ? ` · ${esc(d.location)}` : ''}</h3>
+  return `${summary.length ? `<section class="act-section"><h3>${esc(name)} analysis${d.location ? ` · ${esc(d.location)}` : ''}</h3>
       ${statsGrid(summary.map(([k, v]) => [k, esc(localizeText(v))]))}</section>` : ''}
-    ${lapTable(a, d.laps, 'Laps · COROS')}
+    ${lapTable(a, d.laps, `Laps · ${esc(name)}`)}
     ${info.length || d.recovery ? `<section class="act-section"><h3>Conditions & equipment</h3>
       <div class="kv">${info.filter(([k]) => !/^Recovery/i.test(k)).map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(localizeText(v))}</b></div>`).join('')}</div>
       ${recoveryCurve(d.recovery)}</section>` : ''}
-    ${hasTrace ? '' : `<section class="act-section get-track">
-      <p><b>GPS route and second-by-second data</b><br>COROS keeps these in the original activity file. Download it to see the route, splits and charts.</p>
+    ${!hasTrace && d.can_fit ? `<section class="act-section get-track">
+      <p><b>GPS route and second-by-second data</b><br>${esc(name)} keeps these in the original activity file. Download it to see the route, splits and charts.</p>
       ${button('activity-fit', 'Get route & full recording', 'download', 'btn primary', a.id)}
-      <small>Uses one of COROS’s 50 file exports per day. Stays on this device.</small></section>`}
-    ${d.errors?.length ? tip(`Some COROS details could not be loaded: ${esc(d.errors.join(' '))}`) : ''}
-    <small class="muted">From COROS · fetched ${esc(fullDate((d.fetched || '').slice(0, 10)))} · ${button('activity-refresh', 'Refresh', 'sync', 'btn compact', a.id)}</small>`
+      ${d.fit_note ? `<small>${esc(d.fit_note)}</small>` : ''}</section>` : ''}
+    ${d.errors?.length ? tip(`Some ${esc(name)} details could not be loaded: ${esc(d.errors.join(' '))}`) : ''}
+    <small class="muted">From ${esc(name)} · fetched ${esc(fullDate((d.fetched || '').slice(0, 10)))} · ${button('activity-refresh', 'Refresh', 'sync', 'btn compact', a.id)}</small>`
 }
 
-async function loadCoros(a, hasTrace, refresh = false) {
-  const box = $('#act-coros')
+async function loadDetail(a, hasTrace, refresh = false) {
+  const box = $('#act-provider')
   if (!box || a.source === 'Manual') return
-  if (!s.db.coros && a.source !== 'COROS') return
-  box.innerHTML = '<p class="muted">Loading COROS analysis, laps and conditions…</p>'
+  const sources = (s.db.connectors || []).map(c => c.source)
+  if (!s.db.connected && !sources.includes(a.source)) return
+  box.innerHTML = '<p class="muted">Loading activity details…</p>'
   try {
-    const d = await api(`activities/${a.id}/coros${refresh ? '?refresh=1' : ''}`)
-    if ($('#act-coros') === box) box.innerHTML = corosPanel(a, d, hasTrace)
+    const d = await api(`activities/${a.id}/detail${refresh ? '?refresh=1' : ''}`)
+    if ($('#act-provider') === box) box.innerHTML = providerPanel(a, d, hasTrace)
   } catch (err) {
-    box.innerHTML = tip(`COROS details unavailable: ${esc(err.message)}`)
+    box.innerHTML = tip(`Provider details unavailable: ${esc(err.message)}`)
   }
 }
 
@@ -240,32 +242,33 @@ export async function openActivity(id) {
   const trace = a.has_trace || a.trace ? (await api(`entries/${id}`)).trace || [] : []
   const when = `${fullDate(a.day)}${a.time ? ` · ${esc(a.time.slice(0, 5))}` : ''}`
   modal(a.title || a.sport, `<div class="stack activity-view">
-    <p class="act-meta">${esc(a.sport)} · ${when} · ${esc(a.source)}${a.run_type ? ` · ${esc(a.run_type)}` : ''}
+    <div class="row"><p class="act-meta">${esc(a.sport)} · ${when} · ${esc(a.source)}${a.run_type ? ` · ${esc(a.run_type)}` : ''}
       ${a.race ? pill('Race', 'orange') : ''}${a.also ? ` · also in ${esc(a.also.join(', '))}` : ''}</p>
+      ${button('coach-attach', 'Ask Coach', 'coach', 'btn compact', `entry:${a.id}`)}</div>
     ${stats(a)}
     ${route(trace)}
     ${trace.length > 2 ? `<section class="act-section"><h3>Over time</h3>${charts(a, trace)}</section>` : ''}
     ${splits(a, trace)}
     ${lapTable(a, a.laps, 'Laps · recorded')}
-    <div id="act-coros"></div>
+    <div id="act-provider"></div>
     ${a.gap_basis || a.steady === false || a.estimated_duration ? `<p class="muted">${a.gap_basis ? `Grade adjustment: ${esc(a.gap_basis)}` : ''}${a.steady === false ? ' · Uneven pace' : ''}${a.estimated_duration ? ' · Duration estimated from speed' : ''}</p>` : ''}
     ${a.note ? `<p>${esc(a.note)}</p>` : ''}
     ${(a.blocks || []).map((b, n) => `<div class="row step"><span>${n + 1}. ${esc(b.label)}</span>
       <b>${b.sets ? `${b.sets} × ${b.reps} · ${b.kg ? `${fmt(convert(b.kg, 'kg'))} ${unitLabel('kg')}` : 'Bodyweight'}` : duration(b.minutes, false)}</b></div>`).join('')}
     <footer>${rowActions(a)}</footer></div>`, 'activity')
-  loadCoros(a, trace.some(p => p[T.lat] != null))
+  loadDetail(a, trace.some(p => p[T.lat] != null))
 }
 
 actions.activity = id => openActivity(id)
-actions['activity-refresh'] = id => loadCoros(item(id), false, true)
+actions['activity-refresh'] = id => loadDetail(item(id), false, true)
 actions['activity-fit'] = async (id, btn) => {
-  if (btn) { btn.disabled = true; btn.textContent = 'Downloading from COROS…' }
+  if (btn) { btn.disabled = true; btn.textContent = 'Downloading original FIT…' }
   try {
     const result = await api(`activities/${id}/fit`, {})
     const day = item(id)?.day
     await s.reload()
     const added = result.run ? result.run.added + result.run.changed : 0
-    toast(added ? 'Route and recording imported' : 'COROS returned no readable file for this activity')
+    toast(added ? 'Route and recording imported' : 'Provider returned no readable FIT file for this activity')
     const fresh = s.db.items.find(e => e.kind === 'activity' && e.source === 'FIT' && e.day === day && e.trace)
     openActivity(fresh?.id || id)
   } catch (err) {

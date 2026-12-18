@@ -176,7 +176,7 @@ actions.routine = id => {
   const i = item(id)
   modal(i.title, `<div class="stack"><p>${esc(i.sport)} · ${i.kind === 'scheduled' ? fullDate(i.day) : 'Saved routine'} ${esc(i.time?.slice(0, 5))}</p>
     ${i.note ? `<p>${esc(i.note)}</p>` : ''}${blocksList(i)}
-    <footer>${rowActions(i)}${i.kind === 'routine' ? button('schedule', 'Schedule', 'calendar', 'btn', id) :
+    <footer>${button('coach-attach', 'Ask Coach', 'coach', 'btn compact', `entry:${id}`)}${rowActions(i)}${i.kind === 'routine' ? button('schedule', 'Schedule', 'calendar', 'btn', id) :
       button('toggle-done', i.done ? 'Reopen' : 'Mark done', 'check', 'btn', id)}
     ${i.blocks?.length ? button('start', 'Start session', 'play', 'btn primary', id) : ''}</footer></div>`)
 }

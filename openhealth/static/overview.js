@@ -1,5 +1,5 @@
 import { $, s, actions, curve, forms, changes, icon, badge, button, small, action, cap, blank, esc, field, select, tip,
-  link, modal, fmt, units, convert, unitLabel, unitSuffix, amount, valueText, distance, duration, dayText, fullDate, dateSpan, dayData, items, average, rangeData, shift, ageReadings, toast, moods, pageTabs } from './ui.js'
+  link, modal, close, api, consentField, submit, fmt, units, convert, unitLabel, unitSuffix, amount, valueText, distance, duration, dayText, fullDate, dateSpan, dayData, items, average, rangeData, shift, ageReadings, toast, moods, pageTabs } from './ui.js'
 import { runnerCards, forecastCard } from './running.js'
 import { gettingStarted } from './data.js'
 import { queuePlot, customPlot } from './plots.js'
@@ -48,8 +48,8 @@ const how = {
   effort_load: 'Workout minutes times perceived effort (1–10). Without an effort rating, we use (average HR − 70) ÷ 13, limited to 1–10, or 3 if HR is missing. These are rough effort units, not COROS Training Load.',
   stress: 'Reported by your device or entered by you. A resting pulse alone cannot reliably measure stress.',
   energy: 'An illustrative daily balance: recovery minus 55 × strain ÷ 21 and 20% of your stress score. A missing input leaves this blank. This is not a real-time battery.',
-  steps: 'The ring fills toward your daily step goal, which you can change in Settings. Steps come from the highest-priority source available on that day.',
-  kcal: 'Active calories burned through movement and exercise, as reported by your device. The ring fills toward your daily goal: 1,000 kcal unless you change it in Settings.',
+  steps: 'The card fills as you approach your daily step goal, which you can change in Settings. Steps come from the highest-priority source available on that day.',
+  kcal: 'Active calories burned through movement and exercise, as reported by your device. The card fills as you approach your daily goal: 1,000 kcal unless you change it in Settings.',
   hrv: 'Heart rate variability varies with measurement method and timing. Apple Health exports SDNN. Compare consistent sources; the personal baseline uses the same source only.',
   sleep_hr_min: 'The minimum recorded pulse during an asleep interval, grouped by wake-up date. Awake intervals are excluded. Resting HR and the daily minimum are never substituted. Enable detailed sleep sync in Settings or import overlapping Apple Health samples.',
 }
@@ -153,8 +153,6 @@ const ringStops = {
   fair: ['#ffec99', '#ffd43b', '#f5a524'],
   low: ['#ffc4a8', '#ff8a5c', '#f0503c'],
   sleep: ['#bcd2fd', '#8f96ee', '#6152db'],
-  steps: ['#bfe0ff', '#6fb4fa', '#2f7fe0'],
-  kcal: ['#ffc6d3', '#fb7f9b', '#e83e6c'],
 }
 
 const GROOVE = 38.9, STROKE = 6.4
@@ -169,12 +167,16 @@ const polar = (deg, r = GROOVE) => {
 }
 const sweep = (from, to) => `M${polar(from)}A${GROOVE} ${GROOVE} 0 ${to - from > 180 ? 1 : 0} 1 ${polar(to)}`
 let ringId = 0
-export function ring(pct, stops = ringStops.recovery, zone = null) {
+export function ring(pct, stops = ringStops.recovery, zone = null, series = null) {
   const n = pct == null ? null : Math.max(0, Math.min(100, pct)), end = (n || 0) * 3.6, steps = Math.ceil(end / 4)
   const id = `hatch-${++ringId}`
+  const shade = t => {
+    const gradient = blend(stops, t)
+    return series ? `color-mix(in srgb, var(--series-${series}) var(--ring-mix), ${gradient})` : gradient
+  }
   let arcs = ''
   for (let i = 0; i < steps; i++) {
-    arcs += `<path d="${sweep(end * i / steps, Math.min(end, end * (i + 1) / steps + .8))}" stroke="${blend(stops, (i + .5) / steps)}"/>`
+    arcs += `<path d="${sweep(end * i / steps, Math.min(end, end * (i + 1) / steps + .8))}" stroke="${shade((i + .5) / steps)}"/>`
   }
   const cap = (deg, color) => `<circle cx="${polar(deg).replace(' ', '" cy="')}" r="${STROKE / 2}" fill="${color}"/>`
   // The target band is hatched; where progress has reached it, lighter stripes stay visible over the arc.
@@ -187,7 +189,7 @@ export function ring(pct, stops = ringStops.recovery, zone = null) {
   const marks = zone ? `${reached > from ? `<path d="${sweep(from, reached)}" stroke="url(#${id}-on)" stroke-width="${STROKE}" fill="none"/>` : ''}
     ${[from, to].map(deg => `<path class="tick" d="M${polar(deg, GROOVE - STROKE / 2 - .7)}L${polar(deg, GROOVE + STROKE / 2 + .7)}"/>`).join('')}` : ''
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="groove" cx="50" cy="50" r="${GROOVE}"/>${band}
-    ${n == null ? '' : `<g fill="none" stroke-width="${STROKE}">${arcs}</g>${cap(0, stops[0])}${n ? cap(end, stops.at(-1)) : ''}`}${marks}</svg>`
+    ${n == null ? '' : `<g fill="none" stroke-width="${STROKE}">${arcs}</g>${cap(0, shade(0))}${n ? cap(end, shade(1)) : ''}`}${marks}</svg>`
 }
 
 // A suggested effort range for the day, taken from recovery alone. It is a guide for the ring, not a prescription.
@@ -209,46 +211,135 @@ function scores(d) {
   const rec = d.recovery, sleep = d.sleep, strain = d.strain
   const goal = s.db.profile.sleep_goal
   const target = strainTarget(rec)
+  const [level, recoveryStops, recoverySeries] = rec >= 80 ? ['Optimal', ringStops.recovery, 1] :
+    rec >= 55 ? ['Moderate', ringStops.fair, 2] : ['Low', ringStops.low, 5]
+  const series = { strain: 2, recovery: recoverySeries, sleep: 3, steps: 4, kcal: 5 }
   const cells = [
     ['strain', 'Strain', strain == null ? null : strain / 21 * 100, ringStops.strain,
       strain == null ? 'No data' : `${fmt(strain)} · ${strain >= 15 ? 'High' : strain >= 8 ? 'Moderate' : 'Light'}`,
       target?.map(v => v / 21 * 100), target ? ` Suggested range ${target[0]}–${target[1]} of 21.` : ''],
-    ['recovery', 'Recovery', rec, rec >= 80 ? ringStops.recovery : rec >= 55 ? ringStops.fair : ringStops.low,
-      rec == null ? 'No data' : rec >= 80 ? 'Optimal' : rec >= 55 ? 'Moderate' : 'Low'],
+    ['recovery', 'Recovery', rec, recoveryStops, rec == null ? 'No data' : level],
     ['sleep', 'Sleep', d.sleep_score ?? (sleep == null ? null : Math.min(100, sleep / goal * 100)), ringStops.sleep,
       sleep == null ? 'No data' : duration(sleep, false)],
-    ...[['steps', 'Steps', s.db.profile.step_goal, ''], ['kcal', 'Calories', s.db.profile.kcal_goal, ' kcal']].map(([key, title, total, unit]) =>
-      [key, title, d[key] == null ? null : Math.min(100, d[key] / total * 100), ringStops[key],
-        d[key] == null ? 'No data' : `${fmt(d[key])} / ${fmt(total)}${unit}`]),
   ]
   return `<section class="panel rings" aria-label="Daily scores">${cells.map(([key, title, pct, stops, note, zone, extra = '']) => `
     <button class="ring-cell" ${action('metric-info', key)} aria-label="${title}: ${pct == null ? 'no data' : `${Math.round(pct)}%`}. ${note}.${extra}">
-      <span class="ring">${ring(pct, stops, zone)}<strong>${pct == null ? '–' : Math.round(pct)}<small>%</small></strong></span>
+      <span class="ring">${ring(pct, stops, zone, series[key])}<strong>${pct == null ? '–' : Math.round(pct)}<small>%</small></strong></span>
       <span class="ring-name">${title}</span><span class="ring-note">${note}</span>
     </button>`).join('')}</section>`
 }
+
+function quickHistory(d) {
+  const history = [['hrv', 'HRV', units(d.hrv, 'ms')], ['sleep_hr_min', 'Sleep low', units(d.sleep_hr_min, 'bpm')]]
+  const goalCard = (key, title, goal, color, unit = '') => {
+    const value = d[key], pct = value == null ? null : Math.min(100, value / goal * 100)
+    const note = value == null ? 'No data' : `${fmt(value)} / ${fmt(goal)}${unit}`
+    const percent = pct == null ? '–' : `${Math.round(pct)}%`
+    return `<button class="panel goal-card ${color}" ${action('metric-info', key)} aria-label="${title}: ${pct == null ? 'no data' : `${percent}. ${note}`}."
+      style="--progress:${pct ?? 0}%">
+      ${icon(metrics[key][2], 17)}<span>${title}</span><strong>${percent}</strong><small>${note}</small>
+    </button>`
+  }
+  return `<div class="quick-history">${history.map(([k, name, value]) =>
+    `<button class="${metrics[k][3]}" ${action('history-view', k)}>${icon(metrics[k][2], 17)}<span>${name}</span><b>${value}</b>${icon('right', 14)}</button>`).join('')}
+    ${ageCard()}
+    <div class="goal-stack">
+      ${goalCard('steps', 'Steps', s.db.profile.step_goal, 'blue')}
+      ${goalCard('kcal', 'Calories', s.db.profile.kcal_goal, 'rose', ' kcal')}
+    </div>
+  </div>`
+}
+
+function dailySummary(d) {
+  const p = s.db.profile, parts = []
+  if (d.recovery != null) {
+    const level = d.recovery >= 80 ? 'strong' : d.recovery >= 55 ? 'moderate' : 'low'
+    parts.push(`Your recovery is ${level} at ${fmt(d.recovery)}%.`)
+  }
+  if (d.sleep != null) {
+    const gap = Math.round(d.sleep) - p.sleep_goal
+    const comparison = gap ? `${duration(Math.abs(gap), false)} ${gap > 0 ? 'above' : 'short of'}` : 'right on'
+    parts.push(`You slept ${duration(d.sleep, false)}, ${comparison} your ${duration(p.sleep_goal, false)} goal.`)
+  }
+  if (d.hrv != null) {
+    const diff = d.baseline?.hrv ? Math.round((d.hrv / d.baseline.hrv - 1) * 100) : null
+    const relative = diff ? `${Math.abs(diff)}% ${diff < 0 ? 'below' : 'above'}` : 'in line with'
+    parts.push(`Your HRV was ${fmt(d.hrv)} ms${diff == null ? '' : `, ${relative} your 28-day baseline`}.`)
+  } else if (d.rhr != null) parts.push(`Your resting heart rate was ${fmt(d.rhr)} bpm.`)
+  if (d.training != null) parts.push(`You logged ${duration(d.training, false)} of training${d.workout_km ? ` covering ${distance(d.workout_km)}` : ''}.`)
+  if (d.steps != null) parts.push(`At ${fmt(d.steps)} steps, you’ve reached ${Math.round(d.steps / p.step_goal * 100)}% of your daily goal.`)
+  else if (d.kcal != null) parts.push(`You recorded ${fmt(d.kcal)} active calories against a goal of ${fmt(p.kcal_goal)}.`)
+  return parts.join(' ') || 'Your readings are ready. Open Trends to explore your history.'
+}
+
+const overviewJobs = new Map()
+const overviewKey = day => `${s.db.overview?.revision}:${day}`
 
 function insight(d) {
   const current = s.day === s.db.today
   const hour = +new Intl.DateTimeFormat('en-GB', { timeZone: s.db.profile.timezone, hour: '2-digit', hourCycle: 'h23' }).format()
   const name = s.db.profile.name.split(' ')[0]
   const intro = current ? `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}, ${name}` : dayText(s.day, { weekday: 'long', month: 'long', day: 'numeric' })
-  const empty = !s.db.days.length
-  const diff = d.baseline.hrv ? Math.round((d.hrv / d.baseline.hrv - 1) * 100) : null
-  let message = ''
-  if (d.recovery != null) message += d.recovery >= 80 ? 'Your recovery is strong.' : d.recovery >= 55 ? 'Your recovery is moderate.' : 'Your recovery is low. Consider a lighter day.'
-  if (diff != null) message += ` Your HRV is ${Math.abs(diff)}% ${diff < 0 ? 'below' : 'above'} your 28-day baseline${d.sleep ? ` after ${duration(d.sleep, false)} of sleep` : ''}.`
-  else if (d.sleep) message += ` You logged ${duration(d.sleep, false)} of sleep against a ${duration(s.db.profile.sleep_goal, false)} goal.`
-  else if (d.steps != null) message += ` You've recorded ${fmt(d.steps)} steps, ${Math.round(d.steps / s.db.profile.step_goal * 100)}% of your goal.`
-  else if (d.training) message += ` You logged ${duration(d.training, false)} of training.`
+  const greeting = `<h2>${esc(intro)}${current ? '.' : ''}</h2>`
   const latest = s.db.days.at(-1)
-  if (empty) message = 'Your private vault is ready. Connect COROS, import a file or log a measurement and your dashboard fills in from there.'
-  else if (!message) message = !d.sources || !Object.keys(d.sources).length ? `No readings on this date. Latest measurements: ${fullDate(latest.day)}.` : 'Your readings are ready. Open Trends to explore your history.'
+  if (!s.db.days.includes(d)) return `<section class="panel insight">${greeting}
+    <p>${latest ? `No readings on this date. Latest measurements: ${fullDate(latest.day)}.` :
+      'Your private vault is ready. Connect a device, import a file or log a measurement and your dashboard fills in from there.'}</p>
+    <div>${latest ? button('day', 'View latest data', 'calendar', 'btn compact', latest.day) :
+      `<a href="#sources" class="btn primary">${icon('sources', 17)}Open Data sources${icon('arrow', 15)}</a>`}</div></section>`
+  const summary = s.db.overview?.summaries[s.day], job = overviewJobs.get(overviewKey(s.day))
+  const generated = summary && new Date(summary.generated).toLocaleString('en-US', {
+    timeZone: s.db.profile.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
   return `<section class="panel insight">
-    <h2>${esc(intro)}${current ? '.' : ''}</h2><p>${esc(message)}</p>
-    <div class="actions">${empty ? `<a href="#sources" class="btn primary">${icon('sources', 17)}Open Data sources${icon('arrow', 15)}</a>` :
-      !s.db.days.some(r => r.day === s.day) ? button('day', 'View latest data', 'calendar', 'btn primary', latest.day) :
-      `<a href="#coach" class="btn primary">${icon('coach', 17)}Ask coach${icon('arrow', 15)}</a>`}</div></section>`
+    <div class="row">${greeting}<button type="button" class="text-link ask-coach" ${action('coach-attach', `day:${s.day}`)}>
+      Ask Coach${icon('upRight', 15)}</button></div>
+    <blockquote class="day-summary${summary ? ' generated' : ''}" aria-live="polite">
+      ${summary ? `<div class="summary-credit">${icon('coach', 15)}AI overview <small>${esc(generated)}</small>
+        ${job?.loading ? '' : small('overview-ai', 'Refresh AI overview', 'sync', s.day)}</div>` : ''}
+      <p>${esc(summary?.text || dailySummary(d))}</p>
+      ${job?.error ? `<small class="summary-error" role="alert">${esc(job.error)}</small>` : ''}
+      ${job?.loading ? '<small role="status">Writing your AI overview…</small>' :
+        !summary && s.db.capabilities?.ai ? button('overview-ai', 'Generate AI overview', 'coach', 'text-link', s.day) : ''}
+    </blockquote></section>`
+}
+
+async function generateOverview(day, automatic, consent) {
+  const key = overviewKey(day), revision = s.db.overview.revision
+  if (overviewJobs.get(key)?.loading) return
+  const redraw = () => {
+    const card = $('.overview .insight')
+    if (card && day === s.day && key === overviewKey(day)) card.outerHTML = insight(dayData())
+  }
+  overviewJobs.set(key, { loading: true })
+  redraw()
+  try {
+    const result = await api('coach/overview', { day, automatic, consent, revision, provider: s.db.capabilities.provider })
+    if (key === overviewKey(day)) s.db.overview.summaries[day] = result
+    overviewJobs.delete(key)
+  } catch (e) {
+    overviewJobs.set(key, { error: e.message })
+  }
+  redraw()
+}
+
+export function mountOverview() {
+  const { overview, today, days, syncing } = s.db
+  if (!overview.automatic || s.day !== today || syncing || overview.attempted || overview.summaries[today] ||
+      overviewJobs.has(overviewKey(today)) || !days.some(d => d.day === today)) return
+  generateOverview(today, true, false)
+}
+
+actions['overview-ai'] = day => {
+  if (!s.db.capabilities.remote) return generateOverview(day, false, false)
+  modal('AI overview', `<form class="stack" data-form="overview-ai" data-day="${esc(day)}">
+    <p>Summarize ${fullDate(day)} using your system prompt, goals, readings, workout summaries, baselines and the previous seven days’ averages. No chat or memory notes are included.</p>
+    ${consentField(true)}
+    <footer>${button('close', 'Cancel')}${submit('Generate overview', 'coach')}</footer></form>`)
+}
+forms['overview-ai'] = (data, form) => {
+  close()
+  return generateOverview(form.dataset.day, false, !!data.consent)
 }
 
 function monitor(d) {
@@ -281,8 +372,7 @@ export function overview() {
   const log = items('journal', s.day)[0]
   return `${scores(d)}${insight(d)}${gettingStarted()}
     ${last && ['error', 'partial'].includes(last.status) ? `<a class="warning" href="#sources">${icon('info', 17)}${last.status === 'partial' ? 'Some data was not mapped.' : 'Last sync failed.'} Review Data sources ${icon('arrow', 15)}</a>` : ''}
-    <div class="quick-history">${[['hrv', 'HRV', units(d.hrv, 'ms')], ['sleep_hr_min', 'Sleep low', units(d.sleep_hr_min, 'bpm')]].map(([k, name, value]) =>
-      `<button class="${metrics[k][3]}" ${action('history-view', k)}>${icon(metrics[k][2], 17)}<span>${name}</span><b>${value}</b>${icon('right', 14)}</button>`).join('')}${ageCard()}</div>
+    ${quickHistory(d)}
     ${runnerCards()}${forecastCard()}
     <div class="overview-grid">${trendPanel()}${monitor(d)}
     <article class="panel">${cap('Recent activities', link('activities', 'View all'))}
@@ -496,7 +586,8 @@ actions['metric-info'] = key => {
     ${key === 'recovery' ? `<p>HRV baseline: ${units(d.baseline.hrv, 'ms')} · Resting pulse baseline: ${units(d.baseline.rhr, 'bpm')}</p>` : ''}
     ${key === 'strain' && strainTarget(d.recovery) ? `<p>Suggested range for this recovery: ${strainTarget(d.recovery).join('–')} of 21, shown as the hatched band on the ring. Low recovery suggests 4–9, moderate 8–13 and optimal 12–17. It is a rough guide, not a prescription.</p>` : ''}
     ${key === 'strain' ? tip(how.effort_load) : ''}
-    <footer>${button('entry', 'Add reading', 'plus', 'btn', 'daily')}${button('explore', 'View trend', 'trends', 'btn primary', key)}</footer>`)
+    <footer>${d[key] != null ? button('coach-attach', 'Ask Coach', 'coach', 'btn', `day:${d.day}`) : ''}
+    ${button('entry', 'Add reading', 'plus', 'btn', 'daily')}${button('explore', 'View trend', 'trends', 'btn primary', key)}</footer>`)
 }
 actions.explore = key => {
   s.metric = key

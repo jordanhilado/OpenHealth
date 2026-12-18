@@ -4,6 +4,26 @@ import { s, dateSpan } from '../openhealth/static/ui.js'
 import { overview, delta } from '../openhealth/static/overview.js'
 import { gettingStarted } from '../openhealth/static/data.js'
 
+test('Greeting distinguishes generated text from local readings and keeps Ask Coach tied to the selected day', () => {
+  s.day = '2026-04-09'
+  s.db = {
+    today: s.day, items: [], movement: [], demo: false, sources: { Manual: {} }, capabilities: { ai: true },
+    profile: { name: 'Alex', timezone: 'UTC', sleep_goal: 480, step_goal: 10000, kcal_goal: 1000 },
+    days: [{ day: s.day, sleep: 462, hrv: 60, recovery: 82, steps: 7100, sources: {}, baseline: { hrv: 50 } }],
+    overview: { summaries: {} },
+  }
+  const local = overview()
+  assert.match(local, /82%.*7h 42m.*20% above.*7,100 steps/)
+  assert.doesNotMatch(local, /summary-credit/)
+  s.db.overview.summaries[s.day] = { text: 'First. Second. Third. <img src=x>', generated: '2026-04-09T10:30:00Z' }
+  const generated = overview()
+  assert.match(generated, /<blockquote.*AI overview.*First\. Second\. Third\. &lt;img src=x&gt;/s)
+  assert.match(generated, /data-action="coach-attach" data-value="day:2026-04-09"/)
+  s.day = '2026-04-07'
+  assert.match(overview(), /No readings on this date/)
+  assert.doesNotMatch(overview(), /summary-credit|data-action="overview-ai"/)
+})
+
 test('Overview chooses an eligible step week, falls back to an earlier panel and never borrows future results', () => {
   s.db = {
     today: '2026-04-09', days: [], items: [], movement: [],
@@ -12,8 +32,6 @@ test('Overview chooses an eligible step week, falls back to an earlier panel and
   s.day = s.db.today
   const ageCard = () => {
     const html = overview()
-    const rings = html.matchAll(/class="ring-name">([^<]+)/g)
-    assert.deepEqual([...rings].map(m => m[1]), ['Strain', 'Recovery', 'Sleep', 'Steps', 'Calories'])
     assert.match(html, /<a class="blue" href="#records\/age"[^>]*>\s*<svg[^>]*>.*?<\/svg><span>Biological age<\/span>/s)
     return html.match(/href="#records\/age"[^>]+aria-label="([^"]+)"/)[1]
   }
@@ -28,6 +46,26 @@ test('Overview chooses an eligible step week, falls back to an earlier panel and
   assert.match(ageCard(), /33.2 years. Labs/)
   s.day = '2026-04-01'
   assert.match(ageCard(), /no data/)
+})
+
+test('Overview keeps three score rings and fills goal cards without capping the recorded totals', () => {
+  s.day = '2026-04-09'
+  s.db = {
+    today: s.day, items: [], days: [{ day: s.day, baseline: {}, steps: 6750, kcal: 1200 }],
+    profile: { name: 'Test', timezone: 'UTC', sleep_goal: 480, step_goal: 9000, kcal_goal: 800 },
+  }
+  const widths = html => [...html.matchAll(/--progress:([\d.]+)%/g)].map(m => Number(m[1]))
+  const html = overview()
+  assert.deepEqual([...html.matchAll(/class="ring-name">([^<]+)/g)].map(m => m[1]), ['Strain', 'Recovery', 'Sleep'])
+  assert.deepEqual(widths(html), [75, 100])
+  assert.match(html, /data-action="metric-info" data-value="steps" aria-label="Steps: 75%\. 6,750 \/ 9,000\."/)
+  assert.match(html, /data-action="metric-info" data-value="kcal" aria-label="Calories: 100%\. 1,200 \/ 800 kcal\."/)
+
+  s.db.days = [{ day: s.day, baseline: {}, steps: 0 }]
+  const empty = overview()
+  assert.deepEqual(widths(empty), [0, 0])
+  assert.match(empty, /aria-label="Steps: 0%\. 0 \/ 9,000\."/)
+  assert.match(empty, /aria-label="Calories: no data\."/)
 })
 
 test('Line charts bridge missing days with a dashed gap instead of breaking the trend', async () => {
@@ -82,7 +120,7 @@ test('The first-run checklist follows the vault: connect, importing, nothing rec
   const profile = { name: 'Test', timezone: 'America/Los_Angeles', sleep_goal: 450, step_goal: 9000, units: 'us' }
   const base = { today: '2026-04-09', days: [], items: [], movement: [], profile, sources: {}, capabilities: { online: true } }
   s.db = { ...base }
-  assert.match(gettingStarted(), /Get started.*1 of 3 done.*Connect COROS.*Imperial units · America\/Los Angeles · sleep goal 7h 30m · 9,000 steps/s)
+  assert.match(gettingStarted(), /Get started.*1 of 3 done.*Connect device.*Imperial units · America\/Los Angeles · sleep goal 7h 30m · 9,000 steps/s)
   s.db = { ...base, capabilities: { online: false } }
   assert.doesNotMatch(gettingStarted(), /data-action="connect"/)
   s.db = { ...base, connected: true, syncing: true }

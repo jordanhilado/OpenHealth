@@ -17,11 +17,36 @@
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/reports.css">
   <link rel="stylesheet" href="/static/dark.css">
+  <link rel="stylesheet" href="/static/palettes.css">
   <script src="/static/theme.js"></script>
   <title>OpenHealth</title>
 </head>
 <body>
-  <div id="app"><div class="loading"><img src="/static/mark.svg" alt="">Opening OpenHealth&hellip;</div></div>
+  <div id="app">
+    <div class="loading" role="status" aria-label="Loading OpenHealth">
+      <div class="ring" aria-hidden="true">
+        <svg class="groove" viewBox="-60 -60 120 120" stroke-linecap="round">
+          <defs>
+            <linearGradient id="load-strain" x2="1" y2="1"><stop stop-color="#ff981f"/><stop offset="1" stop-color="#ffe284"/></linearGradient>
+            <linearGradient id="load-recovery" x2="1" y2="1"><stop stop-color="#52b505"/><stop offset="1" stop-color="#e7f13c"/></linearGradient>
+            <linearGradient id="load-sleep" x2="1" y2="1"><stop stop-color="#6152db"/><stop offset="1" stop-color="#bcd2fd"/></linearGradient>
+            <linearGradient id="load-steps" x2="1" y2="1"><stop stop-color="#2f7fe0"/><stop offset="1" stop-color="#bfe0ff"/></linearGradient>
+            <linearGradient id="load-kcal" x2="1" y2="1"><stop stop-color="#e83e6c"/><stop offset="1" stop-color="#ffc6d3"/></linearGradient>
+          </defs>
+          <circle id="orbit-1" r="50" pathLength="100"/>
+          <circle id="orbit-2" r="41" pathLength="100"/>
+          <circle id="orbit-3" r="32" pathLength="100"/>
+          <circle id="orbit-4" r="23" pathLength="100"/>
+          <circle id="orbit-5" r="14" pathLength="100"/>
+          <use href="#orbit-1" stroke="url(#load-strain)"/>
+          <use href="#orbit-2" stroke="url(#load-recovery)"/>
+          <use href="#orbit-3" stroke="url(#load-sleep)"/>
+          <use href="#orbit-4" stroke="url(#load-steps)"/>
+          <use href="#orbit-5" stroke="url(#load-kcal)"/>
+        </svg>
+      </div>
+    </div>
+  </div>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
   <div id="pull" aria-hidden="true"></div>

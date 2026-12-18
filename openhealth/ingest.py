@@ -410,7 +410,27 @@ def coros_link(run, name, coros_id):
     return (coros_id, row["day"]) if row else None
 
 
-def read_fit(run, stream, zone, meta=None, name=None, coros_id=None):
+def provider_link(run, name, coros_id=None, provider=None):
+    """Link an imported/downloaded FIT file to its cloud activity summary (COROS, Garmin, Intervals.icu, etc.)."""
+    if provider:
+        cid, source, ext_id = provider
+        if cid == "coros":
+            coros_id = ext_id
+        elif ext_id:
+            row = run.db.execute(
+                "SELECT day FROM entries WHERE kind='activity' AND source=? AND external=?",
+                (source, str(ext_id)),
+            ).fetchone()
+            if row:
+                pid = f"{cid}:{ext_id}"
+                return (None, pid, pid, row["day"])
+    link = coros_link(run, name, coros_id)
+    if link:
+        return (link[0], f"coros:{link[0]}", f"coros:{link[0]}", link[1])
+    return None
+
+
+def read_fit(run, stream, zone, meta=None, name=None, coros_id=None, provider=None):
     points = []
     sessions = []
     laps = []
@@ -461,11 +481,14 @@ def read_fit(run, stream, zone, meta=None, name=None, coros_id=None):
                          if lap.get("start_time") and start <= lap["start_time"] <= end][:500] or None}
         if f.get("sub_sport") in ("trail", "treadmill"):
             data["run_type"] = f["sub_sport"]
-        link = coros_link(run, name, coros_id) if len(sessions) == 1 and not meta else None
-        if link:  # Keyed by COROS ID and dated as COROS dates it (local time where it was recorded)
-            data["coros_id"] = link[0]
+        link = provider_link(run, name, coros_id, provider) if len(sessions) == 1 and not meta else None
+        if link:  # Keyed by provider ID and dated as the provider dates it (local time where recorded)
+            cid, pid, ext, linked_day = link
+            if cid:
+                data["coros_id"] = cid
+            data["provider_id"] = pid
         workout(run, "FIT", stamp(start, zone), f.get("sport"), data, samples, meta,
-                external=f"coros:{link[0]}" if link else None, day=link[1] if link else None)
+                external=link[2] if link else None, day=link[3] if link else None)
 
 
 def avg_cadence(f, steps):
