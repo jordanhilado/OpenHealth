@@ -123,6 +123,16 @@ nav a, .mobile-nav button {
 @media (hover: hover) { nav a:hover { background: var(--hover); color: var(--ink) } }
 nav [aria-current] { color: var(--ink); font-weight: var(--w-bold); background: var(--surface) }
 nav [aria-current] .icon { stroke-width: 2.15 }
+/* A highlight is a layer under its label, so that it can glide from the old item to the new one (see Motion). */
+aside nav a, :is(.ranges, .tabs, .history-periods) > * { position: relative; z-index: 1 }
+aside nav [aria-current], :is(.ranges, .tabs, .history-periods) > .selected { z-index: 0 }
+aside nav [aria-current] { background: none; box-shadow: none }
+aside nav [aria-current]::before, :is(.ranges, .tabs, .history-periods) > .selected::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--seg-on);
+}
+aside nav [aria-current]::before { background: var(--surface) }
+aside nav [aria-current]::before, .ranges > .selected::before { box-shadow: var(--depth-control) }
+.tabs > .selected::before { background: var(--ink) }
 .bottom { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line) }
 .dot, .sample-label i, .legend i { height: 7px; width: 7px; display: inline-block; border-radius: 50%; background: #5cb900 }
 .dot { margin-left: auto }
@@ -174,7 +184,7 @@ footer { margin-top: 6px }
 /* Depth: tiles inside cards, pills on the page, and a small lift for cards that open something. */
 .record-tile, .finish, .model-facts span, .history-averages > div, .step-summary, .season-chip, .check-in, .step, .week > *, .add-grid > button, .all-nav a, .cloud-consent { box-shadow: var(--depth-tile) }
 .check-in.due, .quick-history > :is(button, a) { box-shadow: var(--depth-card) }
-.date-select, .tabs, nav [aria-current], .report-toolbar .btn, .ranges .selected { box-shadow: var(--depth-control) }
+.date-select, .tabs, nav [aria-current], .report-toolbar .btn { box-shadow: var(--depth-control) }
 :is(a, button).panel, .quick-history > :is(button, a) { transition: color .16s, background-color .16s, box-shadow .22s, transform .22s cubic-bezier(.2, .7, .2, 1) }
 @media (hover: hover) { :is(a, button).panel:hover, .quick-history > :is(button, a):hover { box-shadow: var(--depth-lift); transform: translateY(-1px) } }
 
@@ -211,11 +221,11 @@ footer { margin-top: 6px }
 /* Segmented controls */
 .ranges, .tabs { display: flex; align-items: center; gap: 2px; background: var(--raised); border-radius: 999px; padding: 3px; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none }
 .ranges button, .tabs button { color: var(--muted); font-size: var(--text-sm); line-height: 1.3; padding: 5px 11px; border-radius: 999px; white-space: nowrap; text-align: center; font-weight: var(--w-semibold) }
-.ranges .selected { color: var(--ink); background: var(--seg-on) }
+.ranges .selected { color: var(--ink) }
 @media (hover: hover) { .ranges button:hover, .tabs button:hover { color: var(--ink) } }
 .tabs { padding: 4px; background: var(--surface) }
 .tabs button { padding: 8px 16px; font-size: var(--text-base) }
-.tabs .selected, .tabs button.selected:hover { color: var(--on-ink); background: var(--ink) }
+.tabs .selected, .tabs button.selected:hover { color: var(--on-ink) }
 
 /* Trend card and inline charts */
 .trend-panel, .monitor { min-height: 336px }
@@ -594,7 +604,7 @@ dialog.narrow { width: min(435px, calc(100vw - 30px)) }
 .history-periods { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; background: var(--raised); border-radius: 22px }
 .history-periods button { flex: 1; font-weight: var(--w-semibold); text-align: center; padding: 8px 6px; font-size: var(--text-base); border-radius: 999px; white-space: nowrap; color: var(--muted) }
 @media (hover: hover) { .history-periods button:hover { color: var(--ink) } }
-.history-periods .selected { color: var(--ink); background: var(--seg-on) }
+.history-periods .selected { color: var(--ink) }
 .period-label { flex-wrap: nowrap; gap: 2px }
 .period-label button:nth-child(2) { display: inline-flex; align-items: center; gap: 7px; font-size: var(--text-md); font-weight: var(--w-semibold); text-align: center }
 .history-shortcuts .btn { flex: 1 }
@@ -760,6 +770,28 @@ img { -webkit-user-drag: none; -webkit-touch-callout: none }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important }
+}
+
+/* Motion, for mouse and trackpad (app.js). A change within a page is shown as a view transition: the old and new
+   states cross-fade. The rail and a clicked segmented control are layers of their own that show their new state
+   at once, so only their highlight moves. Dialogs ease in and out. With reduced motion only cross-fades are left. */
+:root { --ease-out: cubic-bezier(.16, 1, .3, 1) }
+aside { view-transition-name: rail }
+#notice { view-transition-name: notice }
+::view-transition-group(*) { animation-duration: .18s; animation-timing-function: ease }
+::view-transition-old(rail), ::view-transition-old(segment) { display: none }
+::view-transition-new(rail), ::view-transition-new(segment) { animation: none }
+@keyframes body-in { from { opacity: 0; transform: translateY(5px) } }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  dialog { opacity: 0; transform: translateY(12px) scale(.985); transition: opacity .12s ease-in, transform .12s ease-in, overlay .12s allow-discrete, display .12s allow-discrete }
+  dialog::backdrop { opacity: 0; transition: opacity .12s ease-in, overlay .12s allow-discrete, display .12s allow-discrete }
+  dialog[open] { opacity: 1; transform: none; transition-duration: .3s; transition-timing-function: var(--ease-out) }
+  dialog[open]::backdrop { opacity: 1; transition-duration: .2s; transition-timing-function: ease-out }
+  @starting-style {
+    dialog[open] { opacity: 0; transform: translateY(12px) scale(.985) }
+    dialog[open]::backdrop { opacity: 0 }
+  }
+  .modal-body { animation: body-in .26s var(--ease-out) }
 }
 
 /* Activity detail */

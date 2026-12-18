@@ -69,8 +69,64 @@ function header() {
     </header>`
 }
 
-function render() {
+// Motion, for mouse and trackpad. A new page fades and rises in, around the parts that stay where they are. A render
+// that follows a click or a change within a page is shown as a view transition, so the old and new states cross-fade
+// (style.css has the timing). And the highlight of the rail, or of the segmented control that was clicked, glides to
+// its new item. Background refreshes and touch screens render at once.
+const pointer = matchMedia('(hover: hover) and (pointer: fine)'), calm = matchMedia('(prefers-reduced-motion: reduce)')
+const segments = '.ranges, .tabs, .history-periods'
+let gesture = -1e4, segment = -1, named, active, pressed = false
+function touched(e) {
+  gesture = performance.now()
+  const control = e.type === 'click' && e.target.closest?.(`main :is(${segments})`)
+  segment = control ? [...document.querySelectorAll(`main :is(${segments})`)].indexOf(control) : -1
+}
+// The page takes no clicks while a view transition plays: they land on <html>. So a press ends the transition, and
+// its click is passed on to whatever is under the pointer.
+document.addEventListener('pointerdown', () => {
+  pressed = Boolean(active)
+  active?.skipTransition()
+}, true)
+document.addEventListener('click', e => {
+  const lost = pressed && e.target === document.documentElement
+  pressed = false
+  const under = lost && document.elementFromPoint(e.clientX, e.clientY)
+  if (!under || under === e.target) return
+  e.stopImmediatePropagation()
+  under.click()
+}, true)
+document.addEventListener('click', touched, true)
+document.addEventListener('change', touched, true)
+// The clicked control is found again by its position once the page has been rebuilt.
+const control = () => document.querySelectorAll(`main :is(${segments})`)[segment]
+// Where a highlight sits inside its control, so that the next one can set off from there.
+function spot(el, within) {
+  if (!el) return
+  const a = el.getBoundingClientRect(), b = el.closest(within).getBoundingClientRect()
+  return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height }
+}
+// A highlight is its item's ::before layer. It starts where the old one was and settles under the new label.
+function glide(el, within, from, duration) {
+  const to = spot(el, within)
+  if (!from?.w || !to?.w || (from.x === to.x && from.y === to.y) || calm.matches || !pointer.matches) return
+  const start = `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${from.w / to.w}, ${from.h / to.h})`
+  el.animate({ transform: [start, 'none'], transformOrigin: ['0 0', '0 0'] },
+    { duration, easing: 'cubic-bezier(.16, 1, .3, 1)', pseudoElement: '::before' })
+  // A label is only readable in the colour that suits what is under it. So the new label keeps the plain colour
+  // until the highlight is nearly there, and the old one keeps the highlighted colour until it has left.
+  const rest = [...el.closest(within).querySelectorAll(el.localName)].filter(item => item !== el)
+  if (!rest.length) return
+  const on = getComputedStyle(el).color, off = getComputedStyle(rest[0]).color
+  el.animate({ color: [off, off, on], offset: [0, .2, .55] }, duration)
+  const old = rest.find(item => {
+    const at = spot(item, within)
+    return Math.abs(at.x - from.x) < 1 && Math.abs(at.y - from.y) < 1
+  })
+  old?.animate({ color: [on, on, off], offset: [0, .1, .4] }, duration)
+}
+function draw(top) {
   const app = $('#app')
+  const rail = spot($('aside nav [aria-current]'), 'aside'), pill = spot(control()?.querySelector('.selected'), segments)
   document.title = `${pages[s.page][0]} · OpenHealth`
   const report = ['running', 'races', 'fitness', 'charts'].includes(s.page)
   app.className = `shell${report ? ' report-shell' : ''}`
@@ -78,6 +134,48 @@ function render() {
   resetPlots()
   app.innerHTML = `${navigation()}<main>${header()}<div class="page ${s.page}">${pages[s.page][1]()}</div></main>`
   mountPlots()
+  if (top) window.scrollTo(0, 0)
+  glide($('aside nav [aria-current]'), 'aside', rail, 340)
+  glide(control()?.querySelector('.selected'), segments, pill, 240)
+}
+// What a new page brings fades in. The rail, the header's buttons, the date if the last page had one, and the bar
+// that holds the clicked tabs are on both pages, so they stay still.
+function arrive(dated) {
+  const held = control()?.closest('.page > *')
+  const parts = [$('main h1'), !dated && $('main .date-select'), ...$('main .page').children]
+  const steps = calm.matches ? { opacity: [0, 1] } : { opacity: [0, 1], transform: ['translateY(10px)', 'none'] }
+  for (const el of parts) {
+    if (el && el !== held) el.animate(steps, { duration: calm.matches ? 160 : 300, easing: 'cubic-bezier(.16, 1, .3, 1)' })
+  }
+}
+// The clicked control is a layer of its own in the transition, so it does not cross-fade while its highlight glides.
+function layer(el) {
+  named?.style.removeProperty('view-transition-name')
+  named = calm.matches ? null : el
+  named?.style.setProperty('view-transition-name', 'segment')
+}
+function render(page = false) {
+  const moving = performance.now() - gesture < 700 && pointer.matches && !document.hidden && $('main')
+  // Two different pages are never shown on top of each other, so only a change within a page cross-fades.
+  if (!moving || page || !document.startViewTransition) {
+    const dated = Boolean($('main .date-select'))
+    draw(page)
+    if (moving && page) arrive(dated)
+    segment = -1
+    return
+  }
+  layer(control())
+  const transition = active = document.startViewTransition(() => {
+    draw(page)
+    layer(control())
+    segment = -1
+  })
+  transition.ready.catch(() => {})
+  transition.finished.finally(() => {
+    if (transition !== active) return
+    active = null
+    layer()
+  })
 }
 
 let poll, loaded = 0
@@ -151,7 +249,12 @@ forms.setup = async data => {
   location.reload()
 }
 actions.close = close
-$('#modal').addEventListener('close', e => { if (!e.target.open) e.target.replaceChildren() })
+// The dialog fades out with its content still in it, so the content is removed once that has finished.
+$('#modal').addEventListener('close', async e => {
+  const el = e.target
+  await Promise.allSettled(el.getAnimations().map(a => a.finished))
+  if (!el.open) el.replaceChildren()
+})
 actions.tab = value => {
   const [page, id] = value.split(':')
   s.tabs[page] = id
@@ -235,8 +338,8 @@ window.addEventListener('hashchange', () => {
   if (!s.db) return
   close()
   s.page = home()
-  window.scrollTo(0, 0)
-  render()
+  gesture = performance.now()
+  render(true)
 })
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload() })
 

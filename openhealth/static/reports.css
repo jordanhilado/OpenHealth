@@ -8,7 +8,7 @@
 .report-panel .section-title + p { margin-top: -9px }
 .report-shell .tabs a { padding: 8px 15px; line-height: 1.4; color: var(--muted); white-space: nowrap; font-weight: var(--w-semibold); font-size: var(--text-base); border-radius: 999px }
 @media (hover: hover) { .report-shell .tabs a:hover { color: var(--ink) } }
-.report-shell .tabs a.selected { color: var(--on-ink); background: var(--ink) }
+.report-shell .tabs a.selected { color: var(--on-ink) }
 .report-toolbar .btn { background: var(--surface) }
 @media (hover: hover) { .report-toolbar .btn:hover { background: var(--hover) } }
 .report-toolbar .actions { gap: 8px }
