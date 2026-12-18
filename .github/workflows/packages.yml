@@ -1,0 +1,135 @@
+name: Packages
+
+on:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build
+      - run: python -m build
+      - name: Match the release tag to the built package
+        if: github.event_name == 'release'
+        run: |
+          python -m pip install --no-deps dist/*.whl
+          version=$(python -c "from importlib.metadata import version; print(version('openhealth-tracker'))")
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist
+      - run: python -m pip install -c requirements.txt dist/*.whl
+      - run: openhealth-tracker --version
+      - run: python -I -m unittest discover -s tests
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test tests/*.test.mjs
+      - name: Check deployment variants
+        run: |
+          docker compose -f compose.yaml -f compose.tailscale.yaml config --format json |
+            jq -e '.services.openhealth | (.ports == null) and (.network_mode == "service:tailscale") and (.environment.TS_AUTHKEY == null)'
+          docker compose -f deploy/casaos/docker-compose.yml config --quiet
+          docker build --target fly -t openhealth-fly .
+      - run: docker compose up --build --wait --wait-timeout 120
+      - name: Claim the first vault without logging the code
+        run: |
+          curl -fsS http://127.0.0.1:8787/api/session | jq -e '.setup_code and (.configured | not)'
+          docker compose exec -T openhealth python - <<'PY'
+          import os, secrets, subprocess
+          from pathlib import Path
+          import requests
+          assert os.getuid() != 0
+          code = subprocess.check_output(["python", "-m", "openhealth", "setup-code"], text=True).strip()
+          response = requests.post("http://127.0.0.1:8787/api/setup", headers={"X-OpenHealth": "1"},
+                                   json={"name": "Test", "password": secrets.token_urlsafe(), "code": code}, timeout=10)
+          response.raise_for_status()
+          assert response.json()["recovery_key"] and not Path("/data/setup-code").exists()
+          PY
+          docker compose down
+          docker compose up --no-build --pull never --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8787/api/session | jq -e '.configured and (.setup_code | not) and (.unlocked | not)'
+      - if: always()
+        run: docker compose down
+
+  pypi:
+    needs: [test, smoke]
+    if: github.event_name == 'release' && !github.event.release.prerelease && github.repository == 'jordanhilado/OpenHealth'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  ghcr:
+    needs: [test, smoke]
+    if: github.event_name == 'release' && !github.event.release.prerelease && github.repository == 'jordanhilado/OpenHealth'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/jordanhilado/openhealth:${{ github.ref_name }}
+            ghcr.io/jordanhilado/openhealth:latest
+
+  desktop:
+    needs: [test, smoke]
+    if: >-
+      github.event_name == 'release' && !github.event.release.prerelease &&
+      github.repository == 'jordanhilado/OpenHealth' && vars.DESKTOP_RELEASES == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/desktop.yml

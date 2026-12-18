@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: openhealth
+    runtime: python
+    plan: 1c-2g
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: >-
+      OPENHEALTH_ORIGIN="${OPENHEALTH_ORIGIN:-${RENDER_EXTERNAL_URL:?}}"
+      OPENHEALTH_PORT="${PORT:?}" python -m openhealth --no-browser
+    healthCheckPath: /healthz
+    disk:
+      name: health
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: OPENHEALTH_BIND
+        value: 0.0.0.0
+      - key: OPENHEALTH_DATA
+        value: /var/data/openhealth
+      - key: OPENHEALTH_SETUP_CODE
+        generateValue: true

@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openhealth-tracker"
+description = "Self-hosted personal health and training dashboard"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version", "dependencies"]
+
+[project.urls]
+Repository = "https://github.com/jordanhilado/OpenHealth"
+Documentation = "https://github.com/jordanhilado/OpenHealth/blob/main/docs/setup.md"
+
+[project.scripts]
+openhealth-tracker = "openhealth.__main__:main"
+openhealth = "openhealth.__main__:main"
+
+[tool.setuptools]
+packages = ["openhealth", "openhealth.connectors"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "openhealth.__version__"}
+dependencies = {file = ["requirements.in"]}
+
+[tool.setuptools.package-data]
+openhealth = [
+    "static/*.html", "static/*.css", "static/*.js", "static/*.webmanifest",
+    "static/*.svg", "static/*.png", "static/fonts/*.woff2", "static/fonts/OFL.txt",
+]
+
+[tool.uv]
+cache-keys = [
+    {file = "pyproject.toml"}, {file = "requirements.in"}, {file = "README.md"},
+    {file = "openhealth/**/*.py"}, {file = "openhealth/static/**/*"},
+]

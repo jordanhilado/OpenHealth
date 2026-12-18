@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!LICENSE
 !openhealth/
 openhealth/**/__pycache__/
 openhealth/**/*.pyc

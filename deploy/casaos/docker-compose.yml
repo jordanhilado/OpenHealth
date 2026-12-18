@@ -1,0 +1,35 @@
+name: openhealth
+services:
+  openhealth:
+    image: ghcr.io/jordanhilado/openhealth:v0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      OPENHEALTH_ORIGIN: http://127.0.0.1:8787
+    volumes:
+      - health:/data
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+volumes:
+  health:
+x-casaos:
+  id: io.github.jordanhilado.openhealth
+  main: openhealth
+  scheme: http
+  port_map: "8787"
+  index: /
+  icon: https://raw.githubusercontent.com/jordanhilado/OpenHealth/main/openhealth/static/touch-icon.png
+  title:
+    en_US: OpenHealth
+  description:
+    en_US: Personal health and training dashboard with a single private vault.
+  tips:
+    en_US: Use a trusted HTTPS proxy to 127.0.0.1:8787 and set OPENHEALTH_ORIGIN to its HTTPS URL. Open that URL, not the LAN port. Read /data/setup-code in the container terminal once.
+  category: Lifestyle
+  architectures: [amd64, arm64]
+  version: "0.1.0"
+  repo: https://github.com/jordanhilado/OpenHealth

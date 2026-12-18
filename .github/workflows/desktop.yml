@@ -1,0 +1,168 @@
+name: Desktop
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ${{ matrix.runner }}
+    environment: ${{ github.event_name == 'release' && 'desktop-release' || 'desktop-preview' }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            channel: win-x64
+          - runner: macos-15
+            channel: osx-arm64
+          - runner: macos-15-intel
+            channel: osx-x64
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      OPENHEALTH_UPDATE_PUBLIC_KEY: ${{ github.event_name == 'release' && vars.OPENHEALTH_UPDATE_PUBLIC_KEY || '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare build tools
+        shell: bash
+        run: |
+          python -m pip install -r desktop/requirements.txt
+          dotnet tool install -g vpk --version 1.2.161
+          version=$(python -c "import openhealth; print(openhealth.__version__)")
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+            test -n "$OPENHEALTH_UPDATE_PUBLIC_KEY"
+          fi
+          echo "OPENHEALTH_VERSION=$version" >> "$GITHUB_ENV"
+      - run: python -m PyInstaller --log-level WARN desktop/OpenHealth.spec
+      - run: python -m unittest discover -s tests -p desktop_bundle.py
+      - name: Authorize Azure Artifact Signing
+        if: runner.os == 'Windows' && github.event_name == 'release'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SIGNING_METADATA: ${{ vars.AZURE_SIGNING_METADATA }}
+        run: |
+          $options = @()
+          if ($env:GITHUB_EVENT_NAME -eq 'release') {
+            $metadata = Join-Path $env:RUNNER_TEMP 'signing.json'
+            Set-Content $metadata $env:SIGNING_METADATA -Encoding utf8NoBOM
+            $options = @('--azureTrustedSignFile', $metadata)
+          }
+          vpk pack --skip-updates -u io.github.jordanhilado.OpenHealth -v $env:OPENHEALTH_VERSION `
+            -p dist\OpenHealth -e OpenHealth.exe --packTitle OpenHealth --noPortable `
+            --channel $env:CHANNEL --runtime $env:CHANNEL @options
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-Item Releases\*-Setup.exe
+          if ($env:GITHUB_EVENT_NAME -eq 'release' -and (Get-AuthenticodeSignature $exe.FullName).Status -ne 'Valid') {
+            throw 'Installer signature verification failed'
+          }
+          Rename-Item $exe.FullName 'OpenHealth-Windows-x64.exe'
+      - name: Prepare Developer ID signing and notarization
+        if: runner.os == 'macOS' && github.event_name == 'release'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          keychain="$RUNNER_TEMP/openhealth.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          umask 077
+          printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/developer.p12"
+          security import "$RUNNER_TEMP/developer.p12" -k "$keychain" -P "$APPLE_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          xcrun notarytool store-credentials OpenHealth --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          IDENTITY: ${{ vars.APPLE_APPLICATION_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/openhealth.keychain-db"
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            test -n "$IDENTITY"
+            options=(--signAppIdentity "$IDENTITY" --notaryProfile OpenHealth --keychain "$keychain")
+          fi
+          vpk pack --skip-updates -u io.github.jordanhilado.OpenHealth -v "$OPENHEALTH_VERSION" \
+            -p dist/OpenHealth.app -e OpenHealth --packTitle OpenHealth --noInst \
+            --channel "$CHANNEL" --runtime "$CHANNEL" "${options[@]}"
+          ditto -x -k Releases/*-Portable.zip "$RUNNER_TEMP/disk"
+          test -x "$RUNNER_TEMP/disk/OpenHealth.app/Contents/MacOS/OpenHealth"
+          ln -s /Applications "$RUNNER_TEMP/disk/Applications"
+          dmg="Releases/OpenHealth-macOS-${CHANNEL#osx-}.dmg"
+          hdiutil create -quiet -volname OpenHealth -srcfolder "$RUNNER_TEMP/disk" -format UDZO "$dmg"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            codesign --verify --deep --strict "$RUNNER_TEMP/disk/OpenHealth.app"
+            xcrun stapler validate "$RUNNER_TEMP/disk/OpenHealth.app"
+            codesign --sign "$IDENTITY" --keychain "$keychain" --timestamp "$dmg"
+            xcrun notarytool submit "$dmg" --keychain "$keychain" --keychain-profile OpenHealth --wait
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+          fi
+      - name: Remove temporary signing material
+        if: always() && runner.os == 'macOS' && github.event_name == 'release'
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/developer.p12"
+          keychain="$RUNNER_TEMP/openhealth.keychain-db"
+          if test -f "$keychain"; then security delete-keychain "$keychain"; fi
+      - name: Authenticate the platform update
+        if: github.event_name == 'release'
+        env:
+          OPENHEALTH_UPDATE_PRIVATE_KEY: ${{ secrets.OPENHEALTH_UPDATE_PRIVATE_KEY }}
+        run: python -m desktop.updates
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'release'
+        with:
+          name: signed-${{ matrix.channel }}
+          if-no-files-found: error
+          path: |
+            Releases/OpenHealth-*.exe
+            Releases/OpenHealth-*.dmg
+            Releases/releases.*.json
+            Releases/*-full.nupkg
+            Releases/*.nupkg.sig
+
+  publish:
+    if: github.event_name == 'release'
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: signed
+      - name: Attach signed installers and update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" signed/* --repo "$GITHUB_REPOSITORY"

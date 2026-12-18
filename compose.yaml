@@ -1,5 +1,6 @@
 services:
   openhealth:
+    image: ghcr.io/jordanhilado/openhealth:${OPENHEALTH_VERSION:-latest}
     build: .
     restart: unless-stopped
     ports:
@@ -8,6 +9,7 @@ services:
       - health:/data
     environment:
       OPENHEALTH_ORIGIN: ${OPENHEALTH_ORIGIN:-http://127.0.0.1:8787}
+      OPENHEALTH_BACKUPS: ${OPENHEALTH_BACKUPS:-/data/backups}
       OPENHEALTH_OFFLINE: ${OPENHEALTH_OFFLINE:-0}
       OPENHEALTH_AI_PROVIDER: ${OPENHEALTH_AI_PROVIDER:-}
       OPENHEALTH_AI_MODEL: ${OPENHEALTH_AI_MODEL:-}

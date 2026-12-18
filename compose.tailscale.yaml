@@ -1,0 +1,54 @@
+# Overlay for compose.yaml. No host ports, public Funnel, privileged devices or
+# Tailscale control socket in the app. Share only the applied Serve configuration.
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.106.6
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_HOSTNAME: openhealth
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - serve-info:/serve
+    configs:
+      - source: serve
+        target: /config/serve.json
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- http://127.0.0.1:9002/readyz >/dev/null &&
+          tailscale serve status --json >/serve/status.tmp &&
+          chmod 644 /serve/status.tmp && mv /serve/status.tmp /serve/status.json
+      interval: 30s
+      start_period: 2m
+      timeout: 5s
+  openhealth:
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    network_mode: service:tailscale
+    ports: !reset []
+    volumes:
+      - serve-info:/serve:ro
+    environment:
+      OPENHEALTH_BIND: 127.0.0.1
+      OPENHEALTH_ORIGIN: !reset null
+      OPENHEALTH_TAILSCALE_SERVE: /serve/status.json
+configs:
+  serve:
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8787"}}}},
+        "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": false}
+      }
+volumes:
+  tailscale:
+  serve-info:
