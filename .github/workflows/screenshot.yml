@@ -1,0 +1,49 @@
+# Keeps docs/screenshot.png (shown in the README) in step with the app. A push that touches the app re-renders the
+# demo Overview page; the picture is committed only if it changed.
+name: Screenshot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - openhealth/**
+      - requirements.txt
+      - tools/screenshot.mjs
+      - .github/workflows/screenshot.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screenshot
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt
+      - run: node tools/screenshot.mjs
+        env:
+          PYTHON: python
+      - name: Commit the screenshot if it changed
+        run: |
+          git add docs/screenshot.png
+          if git diff --cached --quiet; then
+            echo "The screenshot is unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update screenshot"
+          git pull --rebase origin main
+          git push origin HEAD:main
