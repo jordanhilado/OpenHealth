@@ -20,6 +20,7 @@
   --depth-lift: inset 0 1px 0 #ffffff29, inset 0 0 0 1px #ffffff0f, inset 0 -1px 0 #00000033, 0 2px 4px #00000052, 0 26px 40px -14px #000000d6;
   --depth-tile: inset 0 1px 0 #ffffff17, inset 0 -1px 0 #00000026, 0 1px 2px #0000003d;
   --depth-control: inset 0 1px 0 #ffffff14, 0 1px 2px #00000047;
+  --depth-dialog: 0 -1px 0 #ffffff1f, 0 0 0 1px #ffffff0a, 0 2px 4px #00000052, 0 44px 90px -20px #000000d9;
   color: var(--ink); background: var(--bg);
 }
 .dark .teal { --tone: #8fd13f; --deep: #b9ea74; --tint: #8fd13f26 }
@@ -33,5 +34,4 @@
 .dark .delta.flat { color: var(--muted); background: var(--raised) }
 .dark .hatch-base { fill: #8f6f33 }
 .dark .hatch-stripe { fill: #b3924f }
-.dark dialog { box-shadow: 0 30px 90px #00000080 }
 .dark dialog::backdrop { background: #0b0c0ea6 }

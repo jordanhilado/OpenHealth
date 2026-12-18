@@ -19,13 +19,15 @@
   --macro-protein: #4ba312; --macro-carbs: #6864e0; --macro-fat: #e0931a;
   --tip-bg: #f1f2f5; --tip-ink: #4b4e58; --warn-bg: #fdf1dc; --warn-ink: #8a5306; --error-bg: #fdecee; --error-ink: #a82338;
   --paper: var(--bg);
-  /* Depth. Cards sit above the page, tiles sit inside cards, controls are small pills on the page.
+  /* Depth. Cards sit above the page, tiles sit inside cards, controls are small pills on the page, and dialogs
+     float above it all.
      Every shadow in the app comes from these; dark.css swaps them for edge light and deeper shade. */
   --sheen: none;
   --depth-card: 0 0 0 1px #1c1d2208, 0 1px 1px #1c1d220a, 0 3px 6px -2px #1c1d220f, 0 16px 28px -18px #1c1d2238;
   --depth-lift: 0 0 0 1px #1c1d220a, 0 2px 3px #1c1d220d, 0 8px 14px -4px #1c1d2217, 0 24px 36px -18px #1c1d2247;
   --depth-tile: inset 0 1px 2px #1c1d2212, inset 0 0 0 1px #1c1d2208, 0 1px 0 #fff;
   --depth-control: 0 0 0 1px #1c1d2208, 0 1px 2px #1c1d2214;
+  --depth-dialog: 0 0 0 1px #1c1d220a, 0 2px 4px #1c1d220f, 0 14px 28px -10px #1c1d2229, 0 44px 90px -24px #1c1d2261;
   --nav: 232px; --gap: 16px; --pad: 22px; --radius: 24px; --radius-sm: 16px;
   /* Type. Every font size and weight in the app comes from these steps; --text-md is body copy and --w-regular (semibold) its weight. */
   --font: Nunito, -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -181,10 +183,11 @@ footer { margin-top: 6px }
 .tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(276px, 100%), 1fr)) }
 @media (hover: hover) { .selectable:hover, .record-tile:hover { background: var(--hover) } }
 
-/* Depth: tiles inside cards, pills on the page, and a small lift for cards that open something. */
-.record-tile, .finish, .model-facts span, .history-averages > div, .step-summary, .season-chip, .check-in, .step, .week > *, .add-grid > button, .all-nav a, .cloud-consent { box-shadow: var(--depth-tile) }
+/* Depth: tiles inside cards, pills on the page, and a small lift for cards that open something. A dialog is a
+   card too: its message boxes are tiles and its buttons are small controls. */
+.record-tile, .finish, .model-facts span, .history-averages > div, .step-summary, .season-chip, .check-in, .step, .week > *, .add-grid > button, .all-nav a, .cloud-consent, dialog :is(.tip, .warning, .error) { box-shadow: var(--depth-tile) }
 .check-in.due, .quick-history > :is(button, a) { box-shadow: var(--depth-card) }
-.date-select, .tabs, nav [aria-current], .report-toolbar .btn { box-shadow: var(--depth-control) }
+.date-select, .tabs, nav [aria-current], .report-toolbar .btn, dialog .btn:not(.ghost), .modal-head .icon-btn { box-shadow: var(--depth-control) }
 :is(a, button).panel, .quick-history > :is(button, a) { transition: color .16s, background-color .16s, box-shadow .22s, transform .22s cubic-bezier(.2, .7, .2, 1) }
 @media (hover: hover) { :is(a, button).panel:hover, .quick-history > :is(button, a):hover { box-shadow: var(--depth-lift); transform: translateY(-1px) } }
 
@@ -358,11 +361,13 @@ details > p { margin-bottom: 12px }
 
 /* Dialogs and toasts */
 body:has(dialog[open]) { overflow: hidden }
-dialog { background: var(--surface); color: var(--ink); border: none; border-radius: 28px; width: min(560px, calc(100vw - 30px)); max-height: 90svh; padding: 0; box-shadow: 0 30px 90px #00000040; overscroll-behavior: contain }
+/* A dialog is a card lifted off the page. It scrolls inside itself, so its edge light is drawn outside the box, where
+   the content cannot cover it, and the sticky head repeats the top of the sheen. */
+dialog { background: var(--surface) var(--sheen); color: var(--ink); border: none; border-radius: 28px; width: min(560px, calc(100vw - 30px)); max-height: 90svh; padding: 0; box-shadow: var(--depth-dialog); overscroll-behavior: contain }
 dialog::backdrop { background: #0b0c0e73; backdrop-filter: blur(6px) }
 dialog.wide { width: min(810px, calc(100vw - 30px)) }
 dialog.narrow { width: min(435px, calc(100vw - 30px)) }
-.modal-head { padding: 18px 18px 14px var(--pad); background: var(--surface); position: sticky; top: 0; z-index: 2 }
+.modal-head { padding: 18px 18px 14px var(--pad); background: var(--surface) var(--sheen); position: sticky; top: 0; z-index: 2 }
 .modal-head h2 { font-size: var(--text-2xl); font-weight: var(--w-heavy); letter-spacing: -.022em; overflow-wrap: anywhere }
 .modal-head .icon-btn { background: var(--raised) }
 .modal-body { padding: 6px var(--pad) var(--pad) }
