@@ -31,19 +31,32 @@ export function resetPlots() {
 }
 export function mountPlots() {
   if (!queue.length) return
+  const draw = (el, width) => {
+    const entry = queue[Number(el.dataset.plot)]
+    drawPlot(el, entry.draw(width), entry.title, width)
+  }
   observer = new ResizeObserver(entries => {
     for (const { target, contentRect } of entries) {
       const width = Math.floor(contentRect.width)
       if (target.isConnected && width > 0 && target.dataset.width !== String(width)) {
         target.dataset.width = width
-        const entry = queue[Number(target.dataset.plot)]
         requestAnimationFrame(() => {
-          if (target.isConnected && target.dataset.width === String(width)) drawPlot(target, entry.draw(width), entry.title, width)
+          if (target.isConnected && target.dataset.width === String(width)) draw(target, width)
         })
       }
     }
   })
-  document.querySelectorAll('[data-plot]').forEach(el => observer.observe(el))
+  // An empty plot has no height, so every plot that already has a width is drawn before the first paint.
+  // Leaving that to the observer collapses the page for a frame or two on each render.
+  const plots = [...document.querySelectorAll('[data-plot]')]
+  const widths = plots.map(el => Math.floor(el.getBoundingClientRect().width))
+  plots.forEach((el, i) => {
+    if (widths[i] > 0) {
+      el.dataset.width = widths[i]
+      draw(el, widths[i])
+    }
+    observer.observe(el)
+  })
 }
 
 function drawPlot(el, data, title, width) {
