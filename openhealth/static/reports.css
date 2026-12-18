@@ -7,15 +7,15 @@
 .report-panel > .section-title { margin: 0 }
 .report-panel .section-title + p { margin-top: -9px }
 .report-shell .tabs a { padding: 8px 15px; line-height: 1.4; color: var(--muted); white-space: nowrap; font-weight: var(--w-semibold); font-size: var(--text-base); border-radius: 999px }
-.report-shell .tabs a:hover { color: var(--ink) }
+@media (hover: hover) { .report-shell .tabs a:hover { color: var(--ink) } }
 .report-shell .tabs a.selected { color: var(--on-ink); background: var(--ink) }
 .report-toolbar .btn { background: var(--surface) }
-.report-toolbar .btn:hover { background: var(--hover) }
+@media (hover: hover) { .report-toolbar .btn:hover { background: var(--hover) } }
 .report-toolbar .actions { gap: 8px }
 .report-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 26px; padding-block: 18px }
 .metric-tabs { display: flex; gap: 5px; flex-wrap: wrap }
 .metric-tabs button { padding: 8px 14px; font-size: var(--text-base); color: var(--key); font-weight: var(--w-semibold); background: var(--raised); border-radius: 999px }
-.metric-tabs button:hover { background: var(--hover) }
+@media (hover: hover) { .metric-tabs button:hover { background: var(--hover) } }
 .metric-tabs .selected, .metric-tabs .selected:hover { color: var(--on-ink); background: var(--ink) }
 .target-control { display: flex; align-items: center; justify-content: space-between; gap: 13px; flex: 1; white-space: nowrap; font-size: var(--text-base); color: var(--key) }
 .target-control input { min-width: 90px; min-height: 20px; padding: 0; background: transparent; accent-color: var(--ink); cursor: pointer; outline-offset: 3px }

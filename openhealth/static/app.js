@@ -29,8 +29,8 @@ function home() {
   if (location.hash === '#records') s.tabs.records = 'lab'
   return !Object.hasOwn(pages, location.hash.slice(1)) ? 'overview' : location.hash.slice(1)
 }
-const navItem = key => `<a href="#${key}" ${key === s.page || (s.page === 'races' && key === 'running') ? 'aria-current="page"' : ''}>
-  ${icon(pages[key][2])}<span>${pages[key][0]}</span>${key === 'sources' && s.db.connected ? '<i class="dot"></i>' : ''}</a>`
+const navItem = (key, label = pages[key][0]) => `<a href="#${key}" ${key === s.page || (s.page === 'races' && key === 'running') ? 'aria-current="page"' : ''}>
+  ${icon(pages[key][2])}<span>${label}</span>${key === 'sources' && s.db.connected ? '<i class="dot"></i>' : ''}</a>`
 
 function navigation() {
   const { profile: p, demo, connected } = s.db
@@ -38,17 +38,17 @@ function navigation() {
   return `<aside>
     ${brand}
     <nav aria-label="Primary">
-      <div>${['overview', 'running', 'fitness', 'trends', 'activities', 'sleep'].map(navItem).join('')}</div>
-      <div><h4>Plan &amp; track</h4>${['training', 'nutrition', 'journal', 'records'].map(navItem).join('')}</div>
-      <div><h4>Explore</h4>${['coach', 'weather'].map(navItem).join('')}</div>
+      <div>${['overview', 'running', 'fitness', 'trends', 'activities', 'sleep'].map(key => navItem(key)).join('')}</div>
+      <div><h4>Plan &amp; track</h4>${['training', 'nutrition', 'journal', 'records'].map(key => navItem(key)).join('')}</div>
+      <div><h4>Explore</h4>${['coach', 'weather'].map(key => navItem(key)).join('')}</div>
       <div class="bottom">${navItem('sources')}${navItem('settings')}</div>
     </nav>
     <button class="profile" ${action(demo ? 'setup' : 'account')}>
       <span class="avatar">${esc(initials)}</span><span class="grow"><b>${esc(p.name)}</b><small>${demo ? 'Demo profile' : connected ? 'COROS connected' : 'Private vault'}</small></span>${icon('down', 16)}</button>
     </aside>
-    <nav class="mobile-nav" aria-label="Quick access">${['overview', 'running'].map(navItem).join('')}
+    <nav class="mobile-nav" aria-label="Quick access">${['overview', 'running'].map(key => navItem(key)).join('')}
       <button ${action('add')} aria-label="Add entry" class="mobile-add">${icon('plus', 24)}</button>
-      ${navItem('fitness')}<button ${action('menu')}>${icon('menu')}More</button></nav>`
+      ${navItem('fitness', 'Fitness')}<button ${action('menu')}>${icon('menu')}More</button></nav>`
 }
 
 function header() {
@@ -80,12 +80,15 @@ function render() {
   mountPlots()
 }
 
-let poll
+let poll, loaded = 0
 async function reload() {
   clearTimeout(poll)
   const demo = !s.session.unlocked
+  const before = s.db?.today
   s.db = await api(demo ? `sample?tz=${encodeURIComponent(tz)}` : 'state')
-  if (!s.day) s.day = s.db.today
+  loaded = Date.now()
+  // An app left open overnight follows the calendar: a page that was on "today" moves to the new day.
+  if (!s.day || (s.day === before && before !== s.db.today)) s.day = s.db.today
   render()
   if (s.db.notice) toast(s.db.notice)
   if (!demo && (s.db.syncing || s.db.connected)) {
@@ -93,8 +96,9 @@ async function reload() {
   }
 }
 
+const editing = () => $('#modal').open || $('main form') || ['input', 'textarea', 'select'].includes(document.activeElement.tagName.toLowerCase())
 async function refresh() {
-  if (document.hidden || $('#modal').open || $('main form') || ['input', 'textarea', 'select'].includes(document.activeElement.tagName.toLowerCase())) {
+  if (document.hidden || editing()) {
     poll = setTimeout(refresh, 5000)
     return
   }
@@ -154,7 +158,7 @@ actions.tab = value => {
   if (page === 'records') history.replaceState(null, '', id === 'panel' ? '#records/age' : '#records')
   render()
 }
-actions.menu = () => modal('OpenHealth', `<nav class="all-nav">${Object.keys(pages).map(navItem).join('')}</nav>
+actions.menu = () => modal('OpenHealth', `<nav class="all-nav">${Object.keys(pages).map(key => navItem(key)).join('')}</nav>
   <footer>${s.db.demo ? button('setup', 'Use my data', 'arrow', 'btn primary') : button('logout', 'Lock vault', 'lock')}</footer>`)
 actions.day = day => { s.day = day; close(); render() }
 actions.prev = () => actions.day(shift(s.day, -1))
@@ -235,6 +239,50 @@ window.addEventListener('hashchange', () => {
   render()
 })
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload() })
+
+// A home-screen app is resumed, not reopened, and has no browser reload button. So it catches up by itself when
+// it comes back to the front, and after a long time away it starts over to pick up a newer version of the app.
+let hiddenAt = 0
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return }
+  if (!s.db || editing()) return
+  if (hiddenAt && Date.now() - hiddenAt > 4 * 3600e3) return location.reload()
+  if (Date.now() - loaded > 60e3) refresh()
+})
+// Tapping the tab you are already on goes back to the top and refreshes, as tab bars do.
+document.addEventListener('click', e => {
+  const link = e.target.closest('.mobile-nav a[aria-current]')
+  if (!link || link.getAttribute('href') !== location.hash) return
+  e.preventDefault()
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (Date.now() - loaded > 5e3) refresh()
+})
+// Pull down past the top of the page to refresh. Only as a home-screen app: a browser tab has its own.
+if (document.documentElement.classList.contains('standalone')) {
+  const pull = $('#pull'), limit = 72
+  let touching = false, lowest = 0, busy = false
+  const show = () => pull.style.setProperty('--pull', busy ? 1 : Math.min(1, Math.max(0, -window.scrollY / limit)).toFixed(2))
+  document.addEventListener('touchstart', () => { touching = true; lowest = 0 }, { passive: true })
+  window.addEventListener('scroll', () => {
+    if (touching) lowest = Math.min(lowest, window.scrollY)
+    show()
+  }, { passive: true })
+  const release = async () => {
+    if (!touching) return
+    touching = false
+    if (lowest > -limit || busy || !s.db || editing()) return
+    busy = true
+    pull.classList.add('busy')
+    try { await reload() } catch (e) { showError(e) }
+    busy = false
+    pull.classList.remove('busy')
+    show()
+  }
+  document.addEventListener('touchend', release, { passive: true })
+  document.addEventListener('touchcancel', release, { passive: true })
+}
+// iOS only shows pressed (:active) styles on a page that listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true })
 function fitViewport() {
   const view = window.visualViewport
   if (!view) return

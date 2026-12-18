@@ -1,7 +1,9 @@
 {
   "name": "OpenHealth",
   "short_name": "OpenHealth",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#1f2023",
   "theme_color": "#1f2023",
