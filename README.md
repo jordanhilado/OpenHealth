@@ -355,7 +355,7 @@ UI conventions:
 
 - **Type scale.** Font sizes and weights come from the `--text-*` and `--w-*` tokens at the top of `openhealth/static/style.css`. Use a token rather than a pixel value. Sizes that scale with their container or their number (rings, unit suffixes, the largest statistics) are the only exceptions.
 - **Colour.** Light values live in `:root` in `style.css`; `dark.css` only overrides tokens. Use the tone classes (`teal`, `blue`, `purple`, `orange`, `rose`, `neutral`) instead of new colours.
-- **Fonts.** No fonts are bundled. The interface uses each device's system font (SF Pro on Apple devices).
+- **Fonts.** The interface uses Nunito, a variable font served from `openhealth/static/fonts` under the SIL Open Font License, with semibold as the body weight. Nothing is loaded from a font service; the device's system font is the fallback.
 - **Units.** Values are stored in metric. Convert only for display with the helpers in `ui.js`. Durations are shown as hours and minutes.
 - **No inline scripts or third-party assets.** The Content-Security-Policy is `default-src 'self'`.
 
