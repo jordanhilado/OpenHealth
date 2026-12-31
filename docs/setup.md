@@ -92,7 +92,8 @@ Settings you change day to day (units, time zone, goals, appearance, sync interv
 | `OPENHEALTH_PORT` | Port of the origin, else `8787` | Port the Python process listens on. |
 | `OPENHEALTH_BIND` | `127.0.0.1` | Listen address. Leave on loopback and put a trusted HTTPS proxy in front. |
 | `OPENHEALTH_SETUP_CODE` | Generated at first start | Managed hosts only: a random 24–256 character ASCII secret without spaces. Only used to initialize a required setup code. Leave unset for local runs. |
-| `OPENHEALTH_OFFLINE` | `0` | `1` disables device sync, cloud model requests and desktop update checks. |
+| `OPENHEALTH_OFFLINE` | `0` | `1` disables device sync over the internet, cloud model requests and desktop update checks. A connected [COROS watch](data.md#reading-a-coros-watch-directly-over-bluetooth) is still read over Bluetooth. |
+| `OPENHEALTH_BLUETOOTH` | unset | `0` stops the server from using Bluetooth itself; read the watch with `openhealth watch` from another computer instead. |
 | `OPENHEALTH_AI_PROVIDER`, `OPENHEALTH_AI_MODEL`, `OPENHEALTH_AI_KEY` | unset | Server-side defaults for a model provider. See [Optional services](#optional-services). |
 | `OPENHEALTH_AZURE_URL`, `OPENHEALTH_COMPATIBLE_URL` | unset | HTTPS base URL for Azure OpenAI or an OpenAI-compatible endpoint. |
 | `OPENHEALTH_OLLAMA`, `OPENHEALTH_MODEL` | unset, `gemma3:4b` | Local Ollama origin and model. |

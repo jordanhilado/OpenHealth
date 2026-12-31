@@ -11,9 +11,10 @@ Project layout:
 
 | Path | Contents |
 | --- | --- |
-| `openhealth/__init__.py`, `__main__.py` | Flask app factory, routes, and the `serve` / `backup` / `restore` commands. |
+| `openhealth/__init__.py`, `__main__.py` | Flask app factory, routes, and the `serve` / `backup` / `restore` / `watch` commands. |
 | `openhealth/model.py`, `store.py`, `insights.py` | Input contract and validation, SQLite storage, and score calculations. |
 | `openhealth/coros.py`, `ingest.py`, `overnight.py`, `running.py` | COROS sync, file importers, sleeping heart-rate matching and run stream processing. |
+| `openhealth/corosble/`, `connectors/coroswatch.py` | Reading a COROS watch over Bluetooth: account key, protocol framing, decoders for the daily and activity files, the sync that files them, and the `watch` command for servers without Bluetooth. `python -m openhealth.corosble.probe` checks a new watch model without storing anything in a vault. |
 | `openhealth/coach.py`, `coach_data.py` | Coach conversations, Markdown memory, local answers and scoped, read-only model lookups. |
 | `openhealth/overview.py` | Greeting prompt, scoped daily generation permission and cached AI overviews. |
 | `openhealth/providers.py`, `services.py`, `portable.py`, `backups.py`, `sample.py` | Model providers, optional network services, portable ZIPs, encrypted backup scheduling and the synthetic demo. |

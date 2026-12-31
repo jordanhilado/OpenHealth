@@ -20,14 +20,20 @@ function connectorById(id) {
 export function gettingStarted() {
   const { connected, sources = {}, profile: p, demo, syncing, poll, capabilities: c = {} } = s.db
   if (demo || Object.keys(sources).length) return ''
-  const names = connectorList().filter(item => item.connected).map(item => item.name).join(' & ') || 'Your device'
-  const waiting = connected && (syncing || !poll)
-  const data = !connected ? `Connect COROS, Garmin Connect or Intervals.icu for automatic sync${c.online ? '' : ' (off while this server runs offline)'}, or import an export from Apple Health, Strava, Garmin or COROS.`
+  const linked = connectorList().filter(item => item.connected)
+  const names = linked.map(item => item.name).join(' & ') || 'Your device'
+  // A watch read over Bluetooth has its own first steps, and a server without Bluetooth cannot take them itself.
+  const direct = linked.length > 0 && linked.every(item => item.capabilities?.bluetooth)
+  const remote = direct && linked.every(item => !item.bluetooth)
+  const waiting = connected && !remote && (syncing || !poll)
+  const data = remote ? `${names} is connected. This server has no Bluetooth, so its data arrives when you run the watch command on a computer near the watch. The card below shows the command.`
+    : direct && !waiting ? `${names} is connected, but nothing has been read yet. Turn off your phone’s Bluetooth, wake the watch, then choose Sync now.`
+    : !connected ? `Connect COROS, Garmin Connect or Intervals.icu for automatic sync${c.online ? '' : ' (off while this server runs offline)'}, or import an export from Apple Health, Strava, Garmin or COROS.`
     : waiting ? `${names} is connected and the first import is running. The last 14 days arrive first, then older history in the background. This page updates on its own.`
     : `${names} is connected, but no readings have arrived yet. Sync your watch with its companion app first, then choose Sync now. Sync history below shows what each attempt returned.`
   const steps = [
     [true, 'Create your vault', 'Keep your passphrase and recovery key safe. You can replace the key in Settings.', ''],
-    [false, 'Bring in your data', data, connected ? (waiting ? '' : button('sync-now', 'Sync now', 'sync', 'btn primary'))
+    [false, 'Bring in your data', data, connected ? (waiting || remote ? '' : button('sync-now', 'Sync now', 'sync', 'btn primary'))
       : `${button('import', 'Import files', 'upload')}${c.online ? button('connect', 'Connect device', 'watch', 'btn primary') : ''}`],
     [false, 'Check your settings', `${p.units === 'us' ? 'Imperial' : 'Metric'} units · ${p.timezone.replaceAll('_', ' ')} · sleep goal ${duration(p.sleep_goal, false)} · ${fmt(p.step_goal)} steps a day.`,
       `<a class="btn" href="#settings">${icon('settings', 17)}Review settings</a>`],
@@ -41,17 +47,30 @@ function syncWarning(conn) {
   const { sources } = s.db
   if (!conn.connected || conn.syncing || !conn.poll) return ''
   if (conn.poll.status === 'error') return `<div class="warning">${icon('info', 17)}<span>The last sync failed. Open the newest entry in Sync history below for the reason.</span></div>`
+  if (conn.capabilities?.bluetooth) return ''
   return sources[conn.source] ? '' : `<div class="warning">${icon('info', 17)}<span>The last sync finished without any readings. Confirm your device has uploaded to ${esc(conn.name)}, then sync again.</span></div>`
+}
+// A watch read over Bluetooth has no dates to choose and may be synced by another computer.
+function watchCard(conn, src, last) {
+  const d = conn.device
+  return `<div class="sync-stats"><span>Watch</span><b>${d ? `${esc(d.model || 'COROS')}${d.battery ? ` · battery ${esc(d.battery)}%` : ''}` : 'Not yet read'}</b>
+    <span>Latest measurement day</span><b>${src ? fullDate(src.latest) : 'Not yet received'}</b>
+    <span>Last attempt</span><b>${timestamp(last?.started)}</b><span>Data last received</span><b>${timestamp(conn.received)}</b>
+    <span>Bluetooth on this server</span><b>${conn.bluetooth ? 'Available' : 'Not available'}</b></div>
+    ${syncWarning(conn)}${conn.bluetooth ? tip('The watch answers one device at a time. Turn off your phone’s Bluetooth or close the COROS app, wake the watch, then sync. Automatic sync reads it whenever it is nearby and free.')
+      : tip(`This server has no Bluetooth. On a computer near the watch, run <code>openhealth watch --server ${esc(location.origin)}</code> and give it a personal app token that can read and write.`)}
+    <div class="actions">${button('disconnect', 'Disconnect', '', 'text-link', conn.id)}
+      ${conn.bluetooth ? button('sync-watch', conn.syncing ? 'Syncing…' : 'Sync now', 'sync', `btn primary ${conn.syncing ? 'spin' : ''}`, conn.id) : button('tab', 'Personal API', '', 'btn', 'sources:api')}</div>`
 }
 function connectorCard(conn) {
   const { sources, profile: p } = s.db
   const src = sources[conn.source]
   const last = conn.poll
   const history = conn.history
-  const badgeText = conn.connected ? 'Connected' : conn.auth_type === 'oauth_dcr' ? 'OAuth · no app' : 'Personal API key'
-  return `<article class="panel stack"><div class="row">${badge('watch', conn.connected ? '' : 'blue')}${pill(badgeText, conn.connected ? 'teal' : 'neutral')}</div>
+  const badgeText = conn.connected ? 'Connected' : conn.auth_type === 'oauth_dcr' ? 'OAuth · no app' : conn.auth_type === 'account' ? 'Bluetooth' : 'Personal API key'
+  return `<article class="panel stack"><div class="row">${badge('watch', conn.connected ? '' : 'blue')}${pill(badgeText + (conn.experimental ? ' · experimental' : ''), conn.connected ? 'teal' : 'neutral')}</div>
     <h2>${esc(conn.name)}</h2><p>${esc(conn.description)}</p>
-    ${conn.connected ? `<div class="sync-stats"><span>Latest measurement day</span><b>${src ? fullDate(src.latest) : 'Not yet received'}</b>
+    ${conn.connected && conn.capabilities?.bluetooth ? watchCard(conn, src, last) : conn.connected ? `<div class="sync-stats"><span>Latest measurement day</span><b>${src ? fullDate(src.latest) : 'Not yet received'}</b>
       <span>Last attempt</span><b>${timestamp(last?.started)}</b><span>Data last received</span><b>${timestamp(conn.received)}</b>
       <span>Automatic sync</span><b>${p.sync_minutes ? `Every ${p.sync_minutes} min` : 'Off'}</b>
       ${history ? `<span>History import</span><b>${history.done ? `Complete${src ? ` · from ${fullDate(src.first)}` : ''}`
@@ -190,6 +209,16 @@ actions.connect = id => {
       ${select('region', 'Account region', [['us', 'United States & other regions'], ['eu', 'Europe'], ['cn', 'Mainland China']], c.config?.region || s.db.region)}
       ${tip('After you approve, OpenHealth imports the last 14 days, then works back through your older history in the background. Original replies are saved locally. Automatic sync can be turned off in Settings.')}
       ${submit('Continue to COROS', 'arrow')}</form>`)
+  } else if (id === 'coroswatch') {
+    modal('Connect a COROS watch', `<form data-form="connect" data-id="coroswatch" class="stack">
+      <p>Reads activities, sleep, steps and heart rate straight from the watch. Nothing is marked as synced, so the COROS app keeps working.</p>
+      <p>The watch only answers a device that holds your account’s watch key. Sign in once to fetch it. The password goes to COROS only and is not saved.</p>
+      ${field('email', 'COROS email', 'email', '', 'required autocomplete="off" autocapitalize="none" spellcheck="false"')}
+      ${field('password', 'COROS password', 'password', '', 'required autocomplete="off"')}
+      ${select('region', 'Account region', [['us', 'United States & other regions'], ['eu', 'Europe'], ['cn', 'Mainland China'], ['sg', 'Singapore']], s.db.region)}
+      <label class="check full"><input name="hour24" type="checkbox">My watch shows 24-hour time</label>
+      ${tip('This may sign the COROS app on your phone out; sign back in there afterwards. Experimental: tested on one PACE 3 only. If you use the COROS app, connecting COROS instead is simpler and more complete.')}
+      ${submit('Connect watch', 'check')}</form>`)
   } else if (id === 'garmin') {
     modal('Connect Garmin Connect', `<form data-form="connect" data-id="garmin" class="stack">
       <p>Uses Garmin’s official Personal API—no developer application or Garmin password required.</p>
@@ -217,9 +246,10 @@ forms.connect = async (data, form) => {
     location.assign((await api(`connectors/${id}/authorize`, data)).url)
     return
   }
-  await api(`connectors/${id}/connect`, data)
+  const result = await api(`connectors/${id}/connect`, data)
   close(); await s.reload()
-  toast(`${c?.name || id} connected. Importing the past 14 days, then older history in the background.`)
+  toast(c?.capabilities?.bluetooth ? (result.scheduled ? 'Watch connected. Reading it now if it is nearby and free.' : 'Watch connected. Run the watch command on a computer near it to sync.')
+    : `${c?.name || id} connected. Importing the past 14 days, then older history in the background.`)
 }
 actions.disconnect = id => {
   const cid = id || 'coros'
@@ -235,6 +265,12 @@ actions['sync-now'] = async () => {
   await api('connectors/sync', {})
   await s.reload()
   toast('Sync started. Data sources shows the result when it finishes.')
+}
+actions['sync-watch'] = async id => {
+  if (connectorById(id)?.syncing) return toast('The watch is already syncing.')
+  await api(`connectors/${id}/sync`, {})
+  await s.reload()
+  toast('Looking for the watch. Sync history shows the result when it finishes.')
 }
 actions['sync-options'] = id => {
   const cid = id || 'coros'

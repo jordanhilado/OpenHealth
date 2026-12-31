@@ -2,10 +2,11 @@
 
 from ..model import Problem
 from .coros import CorosConnector
+from .coroswatch import CorosWatchConnector
 from .garmin import GarminConnector
 from .intervals import IntervalsConnector
 
-REGISTRY = {c.id: c for c in (CorosConnector(), GarminConnector(), IntervalsConnector())}
+REGISTRY = {c.id: c for c in (CorosConnector(), CorosWatchConnector(), GarminConnector(), IntervalsConnector())}
 
 
 def all():

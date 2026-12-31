@@ -33,6 +33,36 @@ The [COROS tool catalog](https://github.com/coroslab/COROS-MCP/blob/main/docs/en
 
 For second-by-second running analysis, use **Running → History → Get COROS FIT** for a date or **Get route & full recording** on an activity, or enable original FIT downloads in **Settings**. This is off by default. When enabled, synced run/ride dates without matching originals are requested newest-first, up to four dates per rolling 24 hours and five files per date, on top of any manual requests. Files may include other activities and GPS tracks. If the provider doesn't return a decodable attachment, inspect Sync history and import the original from Training Hub.
 
+## Reading a COROS watch directly over Bluetooth
+
+> **Experimental.** This has been tried on one watch, a PACE 3, and a firmware update can break it. If you use the COROS app, the [COROS connection](#getting-data-out-of-coros) is simpler and more complete: it needs no Bluetooth and has no gaps in daily history. This route is for keeping your own copy without relying on COROS's cloud.
+
+**COROS Watch** is a second, separate source that reads the watch itself, with no cloud in between: activities with their heart rate, pace and route samples, sleep stages, HRV, steps, heart rate and stress. It is unofficial, built on the protocol work in [CorosLink](https://github.com/JunAkerBuilds/CorosLink), and not affiliated with or endorsed by COROS. It has been tested on a PACE 3 only.
+
+It needs the Bluetooth extra on the computer that talks to the watch: `pip install 'openhealth-tracker[watch]'`, or `uv pip install bleak` in a source checkout. The computer must be within a few metres of the watch.
+
+1. **Connect.** In **Data sources → Connect COROS Watch**, enter your COROS email, password and account region. A watch only answers a device that holds its account's watch key, so the server signs in to COROS once, the way the phone app does, to fetch that key. The password is sent to COROS only and is not stored. The key is encrypted with `vault.key`. This sign-in can sign the COROS app on your phone out; sign back in there afterwards.
+2. **Free the watch.** A watch talks to one device at a time and stops advertising while the phone's COROS app is connected. Turn off the phone's Bluetooth, or switch off Bluetooth for the COROS app in the phone's settings, then wake the watch.
+3. **Sync.** Choose **Sync now** on the card. The first read takes the newest 3 MB of the watch's activity store, which takes about four minutes; later reads take only what was added. With automatic sync on, the server also reads the watch whenever it finds it nearby and free, and stays quiet when it does not.
+
+**When the server is somewhere else** (a home server, Docker, a cloud VM), run the reader on a computer that is near the watch:
+
+```bash
+openhealth watch --server https://health.example.org
+```
+
+It asks once for a personal app token with read and write permission (**Data sources → Personal API**), keeps it in your user configuration folder, reads the watch and uploads what it found. Add `--every 30` to keep it running and read every 30 minutes; `--forget` removes the saved token. The watch key stays on the server: the command only relays the watch's sign-in challenge, which the server signs. Plain `http://` is accepted for `localhost` only. A token with both permissions can therefore read your watch for this vault, so create one for this purpose and revoke it when you stop using it.
+
+What to expect:
+
+- **It only reads.** It never sets the clock, sends weather or notifications, or confirms a transfer, so the COROS app still receives everything the next time it syncs.
+- **Activities are complete; daily history can have gaps.** The watch keeps months of activities and each read continues where the last one stopped. Its daily history (steps, heart rate, sleep) is different: the watch starts that file again each time the phone app collects it, so anything recorded between a read here and the phone's next sync is seen by the phone only. OpenHealth reports a step total, a night's sleep or a daily average only for a stretch it read without a gap, and otherwise leaves the value out.
+- **Some sports are read more fully than others.** Runs (outdoor, indoor, track), hikes, walks, pool swims, strength, gym cardio, snowboarding, jump rope, basketball and pickleball were checked against COROS's own figures for time, distance, heart rate and calories; runs also for laps, elevation and training load. Other sports get their time, heart rate, distance and samples, and their calories only when the watch's totals can be read with confidence. A custom sport is named Workout, and an activity you discarded on the watch is left out. A run's ground contact, vertical oscillation and vertical ratio are read second by second.
+- **A foot pod's readings arrive through the watch.** A COROS POD 2 pairs with the watch, not with OpenHealth, and what it measures is saved inside the watch's activity: pace, distance, cadence and stride length from the shoe, or ground contact, vertical oscillation, vertical ratio and left/right balance from the waist. Balance and the pod's temperature are read where the format is expected to hold them, and have not yet been checked against a run recorded with a pod. When scanning for a watch, pods, heart rate straps and bike computers are ignored.
+- **Use it alongside the COROS connection if you have both.** By default the COROS cloud source ranks above the watch, so a watch reading fills in only where the cloud has none. Change that in **Settings → Source priority**.
+- **Originals are kept.** Each raw read is archived under **Files & export**.
+- On a Mac, the program that starts OpenHealth must be allowed to use Bluetooth (**System Settings → Privacy & Security → Bluetooth**). Start it from Terminal and allow the prompt. If the system refuses, OpenHealth stops trying on its own and says so in the sync history. Set `OPENHEALTH_BLUETOOTH=0` on a server that should never try.
+
 ## File imports
 
 Use **Data sources → Import files**. Choose Apple Health, Strava, Garmin Connect, TrainingPeaks or COROS for export instructions, or drop files directly. Select one or more files, up to 500 MiB each. ZIP archives are processed in memory/streams, not extracted to paths. Limits: 2 GiB expanded, 15,000 members, 64 MiB per non-Apple-XML member. An unsuccessful file rolls back its changes. Each supported import stores the original upload by SHA-256, including unknown fields and any GPS tracks.
@@ -52,7 +82,7 @@ kind,day,title,value,unit,low,high
 lab,2026-04-10,Albumin,4.1,g/dL,3.5,5.0
 ```
 
-Daily fields: `steps`, `hrv` (ms), `rhr`/`hr` (bpm), `sleep`/`deep`/`rem`/`light`/`awake`/`exercise` (minutes), `sleep_score`/`recovery`/`stress` (0–100), `spo2` (%), `respiration` (breaths/min), `weight` (kg), `vo2` (ml/kg/min), `distance` (km), `kcal` (active), `glucose` (mg/dL), `load` (device units). Activity fields: `sport`, `duration` (minutes), optional `time` (local HH:MM:SS), `title`, `distance` (km), `avg_hr`, `max_hr`, `kcal`, `elevation` (m), `cadence`, `power` (W), `effort` (1–10), `load`, `note`. CSV/JSON also support `kind=lab`, `panel` or `record`; see `openhealth/model.py` for the contract. Round-trip the **ZIP**, not the derived reports.
+Daily fields: `steps`, `hrv` (ms), `rhr`/`hr` (bpm), `sleep`/`deep`/`rem`/`light`/`awake`/`exercise` (minutes), `sleep_score`/`recovery`/`stress` (0–100), `spo2` (%), `respiration` (breaths/min), `weight` (kg), `vo2` (ml/kg/min), `distance` (km), `kcal` (active), `glucose` (mg/dL), `load` (device units). Activity fields: `sport`, `duration` (minutes), optional `time` (local HH:MM:SS), `title`, `distance` (km), `avg_hr`, `max_hr`, `kcal`, `elevation` (m), `cadence`, `power` (W), `effort` (1–10), `load`, `note`. An activity may also carry `stats`, a set of extra averages: running form as `ground_contact` (ms), `vertical_oscillation` and `step_length` (mm), `vertical_ratio` (%) and `balance` (% of ground time on the left foot), plus `avg_temp` (°C). FIT files and the watch add these themselves, including second-by-second form for the activity's charts. CSV/JSON also support `kind=lab`, `panel` or `record`; see `openhealth/model.py` for the contract. Round-trip the **ZIP**, not the derived reports.
 
 Import files and the personal API always use the metric units listed above, whatever **Settings → Display → Units** shows on screen.
 
@@ -83,6 +113,7 @@ In **Data sources → Personal API**, issue a distinct read, write or read/write
 
 - `GET /api/v1/entries?kind=activity&from=2026-04-01&to=2026-04-30&limit=100&offset=0` returns source daily/activities as a JSON array. Notes, raw files, GPS previews, labs, profile, journal, Coach memory and conversations are not part of this grant.
 - `GET /api/v1/days?from=2026-04-01&to=2026-04-30` returns merged daily measurements, their sources and available estimates. Date bounds are inclusive; the default page size is 100, max 1,000. Increment `offset` for subsequent pages.
+- `/api/v1/watch` is what `openhealth watch` uses to [read a COROS watch for this server](#reading-a-coros-watch-directly-over-bluetooth). It needs a read/write token and a connected COROS Watch, and lets the holder sign in to that watch when near it.
 - `POST /api/v1/ingest` with `Content-Type: application/json` accepts the example below. Send absolute daily totals, not increments. The source is named for the app. Reuse `external_id` for a corrected workout. The response reports `added`, `changed`, `unchanged`; failed batches are rolled back.
 
 ```json

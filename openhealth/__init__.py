@@ -324,6 +324,7 @@ def create_app(folder=None, origin=None):
             source_rows.append({k: row[k] for k in ("id", "kind", "source", "day", "time", "title", "sport") if k in row})
         conn_list = [
             {"id": c.id, "name": c.name, "source": c.source, "auth_type": c.auth_type, "description": c.description,
+             "experimental": c.experimental,
              "connected": False, "syncing": False, "poll": None, "received": None, "history": None,
              "capabilities": dict(c.capabilities), "config": {}}
             for c in connectors.all()
@@ -586,6 +587,39 @@ def create_app(folder=None, origin=None):
         days = insights.summarize(rows(g.db), store.get(g.db, "profile"))[0]
         return jsonify([d for d in days if args[0] <= d["day"] <= args[1]][args[-1]:args[-1] + args[-2]])
 
+    def watch_bridge():
+        # Reading the watch for this vault takes both permissions: it is told where to read and writes what it finds.
+        if g.client["scope"] != "both":
+            raise Problem("Use a personal app token with read and write permission.", 403)
+        c = connectors.get("coroswatch")
+        if not c.connected(g.db):
+            raise Problem("Connect COROS Watch in Data sources first.", 409)
+        return c
+
+    @app.get("/api/v1/watch")
+    def watch_begin():
+        return watch_bridge().begin(g.db, key)
+
+    @app.post("/api/v1/watch/sign")
+    def watch_sign():
+        c, data = watch_bridge(), payload()
+        try:
+            base, challenge = bytes.fromhex(data["base"]), bytes.fromhex(data["challenge"])
+        except (KeyError, TypeError, ValueError):
+            raise Problem("Expected the sign-in messages as hex.") from None
+        return {"signed": c.sign(g.db, key, base, challenge)}
+
+    @app.post("/api/v1/watch")
+    def watch_receive():
+        from .corosble import sync as watch_sync
+        c, sent = watch_bridge(), payload()
+        data, label = watch_sync.unpack(sent), sent.get("watch")
+        if abs(data["read"] - time.time()) > 86400:
+            raise Problem("The read's time is more than a day from this server's. Check both clocks.")
+        with exclusive(c.id):
+            run = c.receive(g.db, key, data, label if isinstance(label, str) else None)
+            return dict(g.db.execute("SELECT status, added, changed, unchanged, detail FROM runs WHERE id=?", (run,)).fetchone())
+
     @app.post("/api/v1/ingest")
     def write_api():
         data = payload()
@@ -711,10 +745,11 @@ def create_app(folder=None, origin=None):
             for lock in reversed(acquired):
                 lock.release()
 
-    def start_sync(cid, start=None, end=None):
+    def start_sync(cid, start=None, end=None, background=False):
         """Poll start..end in the background; without dates, import the next older month of history."""
         c = connectors.get(cid)
-        services.require_online()
+        if not c.local:
+            services.require_online()
         lock = sync_locks[c.id]
         if not lock.acquire(blocking=False):
             raise Problem(f"{c.name} is already syncing.", 409)
@@ -725,7 +760,7 @@ def create_app(folder=None, origin=None):
                     if c.connected(db):
                         span = (start, end) if start else c.history_step(db, key)
                         if start:
-                            c.poll(db, key, start, end)
+                            c.poll(db, key, start, end, **({"background": True} if background and c.local else {}))
                         if span and store.get(db, "profile").get("auto_fit"):
                             c.fetch_missing_files(db, key, *span)
             except Problem as exc:
@@ -772,8 +807,9 @@ def create_app(folder=None, origin=None):
             start = (date.fromisoformat(end) - timedelta(days=13)).isoformat()
             if c.capabilities.get("history_backfill"):
                 c.start_history(g.db, start)
-        start_sync(c.id, start, end)
-        return {"connected": True, "scheduled": True}
+        if c.can_sync():
+            start_sync(c.id, start, end)
+        return {"connected": True, "scheduled": c.can_sync()}
 
     def disconnect_connector(cid):
         c = connectors.get(cid)
@@ -817,6 +853,9 @@ def create_app(folder=None, origin=None):
         active = connectors.connected(g.db)
         if not active:
             raise Problem("Connect a device first.", 409)
+        active = [c for c in active if c.can_sync()]
+        if not active:
+            raise Problem("This server has no Bluetooth to reach your watch. Run 'openhealth watch' on a computer near it.", 409)
         data = payload()
         scheduled = []
         for c in active:
@@ -910,8 +949,7 @@ def create_app(folder=None, origin=None):
         return {"file": run_file, "run": dict(run) if run else None}
 
     def auto_sync():
-        if not services.capabilities()["online"]:
-            return
+        online = services.capabilities()["online"]
         with closing(store.connect(root)) as db:
             p = store.get(db, "profile")
             if not p["sync_minutes"]:
@@ -919,7 +957,7 @@ def create_app(folder=None, origin=None):
             zone = ZoneInfo(p["timezone"])
             end = datetime.now(zone).date()
             for c in connectors.connected(db):
-                if sync_locks[c.id].locked():
+                if sync_locks[c.id].locked() or not (online or c.local) or not c.can_sync():
                     continue
                 if c.capabilities.get("history_backfill") and c.history_state(db) is None:
                     oldest = db.execute("SELECT min(day) FROM entries WHERE source=?", (c.source,)).fetchone()[0]
@@ -937,7 +975,7 @@ def create_app(folder=None, origin=None):
                 if previous:
                     last_received = datetime.fromisoformat(previous).astimezone(zone).date()
                     first = max(end - timedelta(days=c.max_window_days - 1), min(first, last_received))
-                start_sync(c.id, first.isoformat(), end.isoformat())
+                start_sync(c.id, first.isoformat(), end.isoformat(), background=True)
 
     def auto_backup():
         with backup_lock, closing(store.connect(root)) as db:

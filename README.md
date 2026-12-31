@@ -5,8 +5,8 @@ Self-hosted dashboard for your own health and training data. One Python process,
 ![The Overview page with demo data: strain, recovery and sleep rings, step and calorie goal cards, daily metrics, running and fitness charts, and race predictions](docs/screenshot.png)
 
 - Recovery, sleep, strain and training load, with [the maths written down](docs/methods.md)
-- Syncs with COROS, Garmin Connect (Personal API) and Intervals.icu (Wahoo, Polar, Suunto, Zwift, Oura, WHOOP & more) with zero developer API approval, or imports FIT, TCX, GPX, Apple Health, Strava, Garmin, TrainingPeaks, CSV, JSON and FHIR
-- Running reports and a race predictor that run in the browser
+- Syncs with COROS, Garmin Connect (Personal API) and Intervals.icu (Wahoo, Polar, Suunto, Zwift, Oura, WHOOP & more) with zero developer API approval, reads a COROS watch directly over Bluetooth (experimental), or imports FIT, TCX, GPX, Apple Health, Strava, Garmin, TrainingPeaks, CSV, JSON and FHIR
+- Running reports, running form from a watch or foot pod, and a race predictor that run in the browser
 - [12 color themes](docs/setup.md#appearance) with light, dark and system modes
 - A personal API for your own apps and shortcuts
 - [Coach](docs/methods.md#coach): a side panel for your data, saved conversations and one editable `memory.md` profile

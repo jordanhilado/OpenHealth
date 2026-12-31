@@ -30,7 +30,9 @@ class Connector:
     id = ""
     name = ""
     source = ""
-    auth_type = "api_key"  # "oauth_dcr" | "api_key"
+    auth_type = "api_key"  # "oauth_dcr" | "api_key" | "account"
+    local = False  # True when syncing needs no internet
+    experimental = False  # True for a source that is not yet proven on many devices; the card says so
     description = ""
     max_window_days = 31
     history_chunk_days = 31
@@ -50,6 +52,10 @@ class Connector:
 
     def connected(self, db):
         return bool(store.get(db, self.auth_key))
+
+    def can_sync(self):
+        """False when this server cannot reach the source itself and another computer syncs for it."""
+        return True
 
     def config(self, db):
         return store.get(db, self.config_key, {}) or {}
@@ -98,6 +104,7 @@ class Connector:
             "source": self.source,
             "auth_type": self.auth_type,
             "description": self.description,
+            "experimental": self.experimental,
             "connected": self.connected(db),
             "syncing": syncing,
             "poll": dict(poll) if poll else None,

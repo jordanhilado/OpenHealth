@@ -29,8 +29,15 @@ def main():
     commands.add_parser("setup-code", help="Show the one-time code for a new server")
     for name in ("backup", "restore"):
         commands.add_parser(name).add_argument("file", type=Path)
+    watch = commands.add_parser("watch", help="Read a COROS watch near this computer for a server elsewhere")
+    watch.add_argument("--server", help="The server's https:// address; remembered after the first run")
+    watch.add_argument("--every", type=int, metavar="MINUTES", help="Keep running and read again this often")
+    watch.add_argument("--forget", action="store_true", help="Remove the saved server address and token")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "watch":
+        from .corosble import bridge
+        sys.exit(bridge.main(args))
     try:
         root = store.data_directory()
     except RuntimeError as exc:

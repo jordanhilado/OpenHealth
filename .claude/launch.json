@@ -24,6 +24,12 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": ["-c", ". .preview/tailnet.env && exec env OPENHEALTH_PORT=8795 OPENHEALTH_DATA=.preview/tailnet OPENHEALTH_OFFLINE=1 .venv/bin/python -m openhealth"],
       "port": 8795
+    },
+    {
+      "name": "openhealth-watch",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["OPENHEALTH_PORT=8797", "OPENHEALTH_ORIGIN=http://localhost:8797", "OPENHEALTH_DATA=.preview/watch", "OPENHEALTH_BLUETOOTH=0", ".venv/bin/python", "-m", "openhealth"],
+      "port": 8797
     }
   ]
 }

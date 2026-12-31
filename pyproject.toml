@@ -11,6 +11,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 dynamic = ["version", "dependencies"]
 
+[project.optional-dependencies]
+# Bluetooth, for reading a COROS watch directly.
+watch = ["bleak>=3.1,<4"]
+
 [project.urls]
 Repository = "https://github.com/jordanhilado/OpenHealth"
 Documentation = "https://github.com/jordanhilado/OpenHealth/blob/main/docs/setup.md"
@@ -20,7 +24,7 @@ openhealth-tracker = "openhealth.__main__:main"
 openhealth = "openhealth.__main__:main"
 
 [tool.setuptools]
-packages = ["openhealth", "openhealth.connectors"]
+packages = ["openhealth", "openhealth.connectors", "openhealth.corosble"]
 include-package-data = false
 
 [tool.setuptools.dynamic]
