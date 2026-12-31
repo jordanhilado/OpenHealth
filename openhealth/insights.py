@@ -94,7 +94,7 @@ FIELD_CATEGORY = {
     **{k: "body" for k in ("weight", "vo2", "glucose", "load")},
 }
 DEFAULT_PRIORITY = {
-    "Manual": 100, "COROS": 90, "Garmin": 90, "FIT": 80, "TCX": 70, "GPX": 60,
+    "Manual": 100, "COROS": 90, "Garmin": 90, "COROS Watch": 85, "FIT": 80, "TCX": 70, "GPX": 60,
     "Intervals.icu": 55, "Apple Health": 40,
 }
 
@@ -133,7 +133,9 @@ def same_session(a, b):
         def seconds(t):
             h, m, s = map(int, t.split(":"))
             return h * 3600 + m * 60 + s
-        return same_sport and abs(seconds(a["time"]) - seconds(b["time"])) <= 60
+        # A watch does not name every sport: its plain "Workout" is another source's Golf when both start and last alike.
+        unnamed = "Workout" in (a["sport"], b["sport"]) and abs(a["duration"] - b["duration"]) <= 1
+        return (same_sport or unnamed) and abs(seconds(a["time"]) - seconds(b["time"])) <= 60
     da, db_ = a.get("distance"), b.get("distance")
     both = da is not None and db_ is not None
     if both and abs(da - db_) > max(.02, .01 * max(da, db_)):
@@ -208,10 +210,14 @@ def summarize(rows, profile):
             if match:
                 duplicates += 1
                 match.setdefault("also", []).append(row["source"])
+                if match["sport"] == "Workout":
+                    match["sport"] = row["sport"]
                 for k in ("avg_hr", "max_hr", "kcal", "cadence", "power", "elevation", "distance", "effort",
                           "best_efforts", "elapsed_seconds", "weighted_power", "power20", "title", "coros_id", "provider_id"):
                     if k in row:
                         match.setdefault(k, row[k])
+                if row.get("stats"):  # A second recording may hold what the first lacks, such as running form.
+                    match["stats"] = row["stats"] | match.get("stats", {})
                 if row.get("race"):
                     match["race"] = True
                 if match.get("estimated_duration") and not row.get("estimated_duration"):

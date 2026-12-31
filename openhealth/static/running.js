@@ -4,8 +4,8 @@ import { $, s, actions, forms, changes, api, button, small, link, icon, pill, ca
 import { loadGraphs } from './training.js'
 import { races, raceForecast, raceComparison, clock, parseClock } from './predictions.js'
 import { defaults, dayNumber, isoDay, runningReport, performanceHistory, metricNames,
-  catalogue, customSeries } from './fitness.js'
-import { queuePlot, scatterPlot, loadPlot, mileagePlot, seasonPlot, customPlot, seriesColors } from './plots.js'
+  catalogue, customSeries, formMetrics, formReport, formRating } from './fitness.js'
+import { queuePlot, scatterPlot, loadPlot, mileagePlot, seasonPlot, customPlot, formPlot, seriesColors } from './plots.js'
 
 const settings = () => ({ ...defaults, ...s.db.profile.runner, ...s.runPrefs })
 const cutoff = () => s.day > s.db.today ? s.db.today : s.day
@@ -14,7 +14,7 @@ const sportOptions = [['all', 'All activities'], ['run', 'Running'], ['bike', 'C
 const timeRanges = [[42, '6W'], [90, '90D'], [180, '6M'], [365, '1Y'], [0, 'All']]
 const loadKeys = [['ctl', 'Fitness', 'CTL'], ['atl', 'Fatigue', 'ATL'], ['tsb', 'Form', 'TSB']]
 // Each chart keeps its own window, in days (0 is all history): the full reports and the two Overview cards.
-const spans = { loadRange: 180, runRange: 0, formRange: 90 }
+const spans = { loadRange: 180, runRange: 0, formRange: 90, gaitRange: 180 }
 const range = (key = 'loadRange') => s.filters[key] ?? spans[key]
 const rangeButtons = (key = 'loadRange') => `<div class="ranges">${timeRanges.map(([v, t]) =>
   `<button class="${range(key) === v ? 'selected' : ''}" ${action('pm-range', `${key} ${v}`)}>${t}</button>`).join('')}</div>`
@@ -143,6 +143,88 @@ export function running() {
     ${peak ? `<p>Peak week: <b>${fmt(convert(peak.value, 'mi'))} ${unitLabel('mi')}</b> · ${fullDate(isoDay(peak.t))}. All runs contribute, even without heart rate.</p>
       ${queuePlot('Weekly mileage and fitness on the same time axis', w => mileagePlot(report, cfg, w))}` : '<p>Import a workout with distance to see mileage.</p>'}</article>
     ${months(report, cfg)}${methodology(report)}`
+}
+
+// Running form: what a watch estimates at the wrist and a pod measures at the shoe or the waist.
+const formNotes = {
+  cadence: 'Steps per minute, averaged over each run. It rises with pace, so compare runs of a similar effort.',
+  stride: 'Distance covered by each step: speed divided by cadence. A pod on the shoe measures both at the foot.',
+  ground: 'Time each foot spends on the ground per step. Shorter usually goes with faster, more economical running.',
+  osc: 'How far the body rises and falls with each step, which COROS calls stride height. Lower wastes less energy.',
+  ratio: 'Vertical oscillation as a share of stride length, which COROS calls stride ratio. Lower is more efficient.',
+  balance: 'Share of ground time on each foot, recorded only with a pod worn at the waist. Shaded: within 50.5% on either foot.',
+}
+const side = value => `L ${fmt(value, 1)} · R ${fmt(100 - value, 1)}`
+function formText(key, value, unit = true) {
+  if (value == null) return '—'
+  const m = formMetrics[key]
+  if (key === 'balance') return unit ? side(value) : `${fmt(value, 1)}%`
+  const digits = m.unit === 'cm' && us() ? 1 : m.digits
+  return `${fmt(convert(value, m.unit), digits)}${unit ? `${m.unit === '%' ? '' : ' '}${unitLabel(m.unit)}` : ''}`
+}
+function formTiles(report, key) {
+  const { recent, before } = report, m = formMetrics[key]
+  if (!recent && !before) return ''
+  const number = p => key === 'balance' ? `<span class="sport-num">${fmt(p.value, 1)}</span><small>% left · ${fmt(100 - p.value, 1)}% right</small>`
+    : `<span class="sport-num">${formText(key, p.value, false)}</span><small>${unitLabel(m.unit)}</small>`
+  const tile = (label, p) => `<article class="panel"><span>${label}${p ? ` · ${p.n} runs` : ''}</span>
+    <div>${p ? number(p) : '<b class="sport-num">—</b>'}</div>
+    <small>${p ? formRating(key, p.value) ?? dateSpan(p.from, p.to) : 'No runs with this reading'}</small></article>`
+  const change = recent && before ? recent.value - before.value : null
+  const even = p => Math.abs(p.value - 50)
+  const better = change == null ? false : key === 'balance' ? even(recent) < even(before) - .05 : m.lower && change < 0
+  const amount = change == null ? '—' : key === 'balance' ? `${fmt(Math.abs(even(recent) - even(before)), 1)} pts`
+    : `${change > 0 ? '+' : change < 0 ? '−' : ''}${formText(key, Math.abs(change))}`
+  const meaning = change == null ? 'Needs runs in both periods' : key === 'balance'
+    ? (Math.abs(even(recent) - even(before)) < .05 ? 'No change' : even(recent) < even(before) ? 'closer to even' : 'further from even')
+    : !change ? 'No change' : `${change > 0 ? 'higher' : 'lower'} than the 90 days before`
+  return `<div class="report-stats">${tile('Last 30 days', recent)}${tile('90 days before', before)}
+    <article class="panel ${better ? 'improved' : ''}"><span>Change</span><div><b class="sport-num">${amount}</b></div><small>${meaning}</small></article></div>`
+}
+function formByPace(report) {
+  if (!report.thirds.length) return ''
+  const keys = Object.keys(formMetrics).filter(key => report.thirds.some(t => t.values[key] != null))
+  return `<article class="panel report-panel">${cap('Form by pace')}
+    <p>${spanText('gaitRange')}, split into thirds by average pace. Cadence, stride and ground contact all change with speed, so each third is compared with itself. Values are medians.</p>
+    <div class="table-scroll"><table class="act-table"><thead><tr><th>Runs</th><th>Pace</th>${keys.map(key => `<th>${formMetrics[key].short || formMetrics[key].label}</th>`).join('')}</tr></thead>
+    <tbody>${report.thirds.map(t => `<tr><td>${t.label} · ${t.n}</td>
+      <td>${paceText(1000 / t.slow)} – ${paceText(1000 / t.fast)} ${paceUnit()}</td>
+      ${keys.map(key => `<td>${formText(key, t.values[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></article>`
+}
+function formRuns(report) {
+  const keys = Object.keys(formMetrics), list = report.shown.filter(r => keys.some(key => r[key] != null)).slice(-12).reverse()
+  if (!list.length) return ''
+  return `<article class="panel report-panel">${cap('Recent runs')}
+    <div class="table-scroll"><table class="act-table"><thead><tr><th>Run</th><th>Pace</th>${keys.map(key => `<th>${formMetrics[key].short || formMetrics[key].label}</th>`).join('')}</tr></thead>
+    <tbody>${list.map(r => `<tr><td><button class="run-link" ${action('activity', r.id)}><b>${esc(r.name)}</b><small>${dayText(r.day, { month: 'short', day: 'numeric', year: 'numeric' })}</small></button></td>
+      <td>${r.speed ? `${paceText(1000 / r.speed)} ${paceUnit()}` : '—'}</td>
+      ${keys.map(key => `<td>${formText(key, r[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></article>`
+}
+export function form() {
+  const key = s.filters.formMetric || 'cadence', m = formMetrics[key]
+  const report = formReport(s.db, cutoff(), key, range('gaitRange'))
+  const lacking = report.runs.filter(r => Object.keys(formMetrics).every(name => r[name] == null)).length
+  const opts = { text: (v, full) => formText(key, v, !!full), band: key === 'balance' ? [49.5, 50.5] : null }
+  return `${toolbar(pageTabs('running'))}
+    <div class="panel report-controls"><div class="metric-tabs">${Object.entries(formMetrics).map(([id, v]) =>
+      `<button class="${key === id ? 'selected' : ''}" aria-pressed="${key === id}" ${action('form-metric', id)}>${v.label}</button>`).join('')}</div>
+      ${rangeButtons('gaitRange')}</div>
+    ${formTiles(report, key)}
+    <article class="panel report-panel">${cap(`${m.label} over time`, pill(`${report.rows.length} of ${report.shown.length} runs`))}
+      <p>${formNotes[key]}</p>${runKey()}
+      ${report.rows.length ? queuePlot(`${m.label} per run and rolling median`, w => formPlot(report, opts, w)) :
+        blank('run', `No runs with ${m.label.toLowerCase()} in this range`, key === 'balance'
+          ? 'Balance is measured by a pod worn at the waist. It appears here after the first run recorded that way.'
+          : 'Sync a watch, import the original activity file, or choose a longer range.', button('run-import', 'Get running data', 'upload'))}
+      ${key === 'balance' && report.rows.length ? '<small>Shown as the left foot’s share. Above 50% is more time on the left.</small>' : ''}</article>
+    ${formByPace(report)}${formRuns(report)}
+    <article class="panel"><details class="report-detail"><summary>Where these readings come from</summary>
+      <p>Each value is one run’s average, as recorded by the watch, the original activity file or the provider. Of ${report.runs.length} runs, ${fmt(report.counts.cadence, 0)} have cadence, ${fmt(report.counts.ground, 0)} ground contact, ${fmt(report.counts.osc, 0)} vertical oscillation and ${fmt(report.counts.balance, 0)} left/right balance. ${lacking ? `${fmt(lacking, 0)} have none of these: a summary-only import carries no running form.` : ''}</p>
+      <p>A watch estimates ground contact, vertical oscillation and vertical ratio at the wrist. A pod on the shoe measures pace, distance, cadence and stride length at the foot, indoors as well, and records air temperature away from skin. Worn at the waist it measures ground contact, oscillation and ratio directly and adds left/right balance. Runs recorded before and after adding a pod are not exactly comparable.</p>
+      <p>Stride length is the distance per step. When a recording does not state it, it is average speed divided by cadence.</p>
+      <p>Ratings use the bands COROS publishes for its pod. Ground contact: under 210 ms excellent, 210–240 very good, 240–270 good, 270–300 average. Vertical oscillation: under 5 cm, 5–8, 8–12, 12–15. Vertical ratio: under 6%, 6–8, 8–10, 10–12. Balance within 50.5% on either foot is balanced, and beyond 51.5% is far more time on one foot.</p>
+      <p>The tiles compare the median of the last 30 days with the 90 days before. The line is a rolling median over ±21 days and at least 4 runs, widening to ±70 days, where it is dashed.</p>
+    </details></article>`
 }
 
 let cached
@@ -307,6 +389,7 @@ function setOptions(changes) {
   s.render()
 }
 actions['run-metric'] = metric => setOptions({ metric })
+actions['form-metric'] = metric => { s.filters.formMetric = metric; s.render() }
 changes.target = input => setOptions({ target: Number(input.value) })
 changes['run-flag'] = input => setOptions({ [input.name]: input.checked })
 changes['load-model'] = input => setOptions({ [input.name]: input.value })

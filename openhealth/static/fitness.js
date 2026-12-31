@@ -161,6 +161,61 @@ export function runningReport(db, cfg, end) {
     noData: all.length - scored.length, noMiles: all.filter(r => r.miles == null).length }
 }
 
+// Running form, as each run's averages. Lengths in cm, ground contact in ms, balance as the left foot's share.
+// Bands are the ones COROS publishes for its pod: each entry is [upper limit, label].
+export const formMetrics = {
+  cadence: { label: 'Cadence', unit: 'spm', digits: 0 },
+  stride: { label: 'Stride length', short: 'Stride', unit: 'cm', digits: 0 },
+  ground: { label: 'Ground contact', short: 'Ground', unit: 'ms', digits: 0, lower: true,
+    bands: [[210, 'Excellent'], [240, 'Very good'], [270, 'Good'], [300, 'Average'], [Infinity, 'Poor']] },
+  osc: { label: 'Vertical oscillation', short: 'Vert. osc.', unit: 'cm', digits: 1, lower: true,
+    bands: [[5, 'Excellent'], [8, 'Very good'], [12, 'Good'], [15, 'Average'], [Infinity, 'Poor']] },
+  ratio: { label: 'Vertical ratio', short: 'Vert. ratio', unit: '%', digits: 1, lower: true,
+    bands: [[6, 'Excellent'], [8, 'Very good'], [10, 'Good'], [12, 'Average'], [Infinity, 'Poor']] },
+  balance: { label: 'Left/right balance', short: 'L/R balance', unit: '%', digits: 1 },
+}
+export function formRating(metric, value) {
+  if (value == null) return null
+  if (metric === 'balance') {
+    const off = Math.round(Math.abs(value - 50) * 10) / 10, side = value > 50 ? 'left' : 'right'
+    return off <= .5 ? 'Balanced' : off <= 1.5 ? `Slightly more on the ${side}` : `Far more on the ${side}`
+  }
+  const shown = Number(value.toFixed(formMetrics[metric].digits))  // Rated as displayed, so 209.6 ms is not excellent.
+  return formMetrics[metric].bands?.find(([limit]) => shown < limit)?.[1] ?? null
+}
+export function formValues(a) {
+  const st = a.stats || {}
+  const speed = a.distance > 0 && a.duration > 0 ? a.distance * 1000 / (a.duration * 60) : null
+  return { speed, cadence: a.cadence ?? null,
+    stride: st.step_length ? st.step_length / 10 : speed && a.cadence ? speed * 6000 / a.cadence : null,
+    ground: st.ground_contact ?? null, osc: st.vertical_oscillation ? st.vertical_oscillation / 10 : null,
+    ratio: st.vertical_ratio ?? null, balance: st.balance ?? null, temp: st.avg_temp ?? null }
+}
+export function formReport(db, end, metric, days = 0) {
+  const last = dayNumber(end)
+  const runs = db.items.filter(a => a.kind === 'activity' && a.day <= end && discipline(a) === 'run').map(a => ({
+    id: a.id, t: dayNumber(a.day), day: a.day, type: terrain(a), name: a.title || a.sport, hr: a.avg_hr ?? null,
+    km: a.distance ?? null, ...formValues(a) })).sort((a, b) => a.t - b.t)
+  const keys = Object.keys(formMetrics), shown = days ? runs.filter(r => r.t > last - days) : runs
+  const measured = runs.filter(r => r[metric] != null).map(r => ({ ...r, value: r[metric] }))
+  const rows = days ? measured.filter(r => r.t > last - days) : measured
+  const span = (from, to) => {
+    const list = measured.filter(r => r.t > from && r.t <= to)
+    return list.length ? { n: list.length, value: median(list.map(r => r.value)), from: list[0].day, to: list.at(-1).day } : null
+  }
+  // Form follows pace, so the same readings are also split into the slower, middle and faster thirds of these runs.
+  const paced = shown.filter(r => r.speed > 1.5 && keys.some(key => r[key] != null)), cuts = [quantile(paced.map(r => r.speed), 1 / 3), quantile(paced.map(r => r.speed), 2 / 3)]
+  const thirds = paced.length < 6 ? [] : ['Slower third', 'Middle third', 'Faster third'].map((label, i) => {
+    const list = paced.filter(r => (i === 0 || r.speed > cuts[i - 1]) && (i === 2 || r.speed <= cuts[i]))
+    const speeds = list.map(r => r.speed)
+    return { label, n: list.length, slow: Math.min(...speeds), fast: Math.max(...speeds),
+      values: Object.fromEntries(keys.map(key => [key, median(list.map(r => r[key]).filter(v => v != null))])) }
+  })
+  return { runs, shown, rows, trend: rolling(rows), recent: span(last - 30, last), before: span(last - 120, last - 30), thirds,
+    counts: Object.fromEntries(keys.map(key => [key, runs.filter(r => r[key] != null).length])),
+    events: annotations(db, end) }
+}
+
 function stress(a, sport, cfg, ftp) {
   const hours = a.duration / 60
   const speed = a.gap_mps || (a.distance > 0 ? a.distance * 1000 / (a.duration * 60) : null)
@@ -237,13 +292,18 @@ const details = {
   longest: ['longest workout', 'min'], energy: ['active energy', 'kcal'], avg_hr: ['mean HR', 'bpm'], max_hr: ['peak HR', 'bpm'],
   rpe: ['mean RPE', '/10'], power: ['mean power', 'W'], peak20: ['20-minute peak power', 'W'], cadence: ['mean cadence', '/min'],
   pace: ['mean pace', 's/mi'], speed: ['mean speed', 'm/s'],
+  stride: ['mean stride length', 'cm'], ground: ['mean ground contact', 'ms'], osc: ['mean vertical oscillation', 'cm'],
+  ratio: ['mean vertical ratio', '%'], balance: ['ground time on the left foot', '%'], temp: ['mean temperature', '°C'],
 }
+const footOnly = ['stride', 'ground', 'osc', 'ratio', 'balance']
 export const catalogue = Object.entries(signals).map(([id, [label, unit]]) => ({ id, label, unit, group: 'Daily' }))
 for (const [sport, name] of Object.entries(groups)) {
   for (const [k, [label, unit]] of Object.entries(details)) {
     if (sport === 'strength' && ['miles', 'elevation', 'pace', 'speed', 'power', 'cadence', 'peak20'].includes(k)) continue
     if (['swim', 'walk'].includes(sport) && ['power', 'peak20'].includes(k)) continue
     if (['swim', 'treadmill'].includes(sport) && k === 'elevation') continue
+    if (footOnly.includes(k) && !['run', 'trail', 'road', 'treadmill'].includes(sport)) continue
+    if (k === 'temp' && ['strength', 'swim', 'treadmill'].includes(sport)) continue
     catalogue.push({ id: `${sport}_${k}`, label: `${name} · ${label}`, unit, group: name })
   }
 }
@@ -272,9 +332,9 @@ function sportMetric(list, k) {
       return k === 'speed' ? speed : mile / speed
     }
     default: {
-      const key = k === 'rpe' ? 'effort' : k
-      const measured = list.filter(i => i[key] != null)
-      return measured.length ? measured.reduce((n, i) => n + i.duration * i[key], 0) / measured.reduce((n, i) => n + i.duration, 0) : null
+      const read = footOnly.includes(k) || k === 'temp' ? i => formValues(i)[k] : i => i[k === 'rpe' ? 'effort' : k]
+      const measured = list.filter(i => read(i) != null)
+      return measured.length ? measured.reduce((n, i) => n + i.duration * read(i), 0) / measured.reduce((n, i) => n + i.duration, 0) : null
     }
   }
 }

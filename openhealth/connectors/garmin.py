@@ -346,6 +346,7 @@ def normalize_activities(payload, days, activities):
             ("avgGroundContactTime", "ground_contact", 1),
             ("avgStrideLength", "step_length", 10),  # cm → mm
             ("avgVerticalRatio", "vertical_ratio", 1),
+            ("avgGroundContactBalance", "balance", 1),  # % of ground time on the left foot
         ):
             v = num(row.get(src))
             if v is not None and v > 0:

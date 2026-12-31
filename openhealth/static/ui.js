@@ -223,7 +223,7 @@ export const rangeData = (length = s.range, end = s.day) => {
 }
 // Pages that open as tabs of another page. The sidebar and the page title show the parent.
 export const nested = {
-  running: [['running', 'Fitness report'], ['races', 'Race predictor']],
+  running: [['running', 'Fitness report'], ['form', 'Running form'], ['races', 'Race predictor']],
   trends: [['trends', 'History'], ['charts', 'Custom charts']],
 }
 export const parentPage = page => Object.keys(nested).find(key => nested[key].some(([id]) => id === page)) || page

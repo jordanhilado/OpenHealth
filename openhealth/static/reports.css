@@ -143,3 +143,6 @@
   .report-shell .report-stats > article { min-width: 0 }
   .mobile-nav a { white-space: normal }
 }
+.run-link { display: grid; gap: 1px; text-align: left; color: inherit }
+.run-link small { color: var(--muted) }
+@media (hover: hover) { .run-link:hover b { text-decoration: underline } }

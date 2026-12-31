@@ -196,6 +196,24 @@ export function scatterPlot(report, cfg, width, drift = false, compact = false) 
   }).join('') + '</g>' + medianLine(trend, x, y, compact)
   return { h, svg, hits }
 }
+// One running-form reading per run, with its rolling median. `band` shades a reference range of the value axis.
+export function formPlot(report, { text, band, flip = false }, width) {
+  const { rows, trend } = report
+  const h = limit(Math.round(width * .36), 250, 380)
+  const left = 52, right = width - 13, top = 28, bottom = h - 31
+  const start = rows[0].t, end = Math.max(start + 1, rows.at(-1).t)
+  const [lo, hi] = extent([...rows.map(p => p.value), ...(band || [])], .08, !band)
+  const x = scale(start, end, left, right), linear = scale(lo, hi, flip ? top : bottom, flip ? bottom : top)
+  const y = v => linear(limit(v, lo, hi))
+  let svg = horizontal(y, lo, hi, left, right, text, 5) + dateAxis(x, start, end, bottom, width)
+  if (band) svg += `<rect x="${left}" y="${Math.min(y(band[0]), y(band[1]))}" width="${right - left}" height="${Math.abs(y(band[0]) - y(band[1]))}" fill="var(--treadmill)" opacity=".14"/>`
+  svg += eventMarks(report.events, x, start, end, top - 9, bottom, right)
+  const hits = rows.map(r => ({ x: x(r.t), y: y(r.value), text: [r.name, `${fullDate(r.day)} · ${typeNames[r.type]}`,
+    ...(r.km ? [`${fmt(convert(r.km, 'km'), 2)} ${unitLabel('km')}${r.speed ? ` · ${paceFromSpeed(r.speed)}${paceUnit()}` : ''}`] : []),
+    text(r.value, true)] }))
+  svg += '<g opacity=".9">' + rows.map((r, i) => marker(hits[i].x, hits[i].y, r.type, colors[r.type])).join('') + '</g>' + medianLine(trend, x, y)
+  return { h, svg, hits }
+}
 export function seasonPlot(periods, cfg, width) {
   const h = limit(Math.round(width * .42), 260, 410)
   const left = 42, right = width - 12, top = 16, bottom = h - 35

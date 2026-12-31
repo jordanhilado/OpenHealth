@@ -151,7 +151,8 @@ def best_efforts(samples, segments):
 
 
 def analyze(samples, terrain, adjusted_distance=None):
-    """Samples: elapsed s, HR, altitude m, lat, lon, distance m, speed m/s, watts, moving, grade %."""
+    """Samples: elapsed s, HR, altitude m, lat, lon, distance m, speed m/s, watts, moving, grade %. A file or a
+    watch may add cadence, temperature °C, ground contact ms, vertical oscillation mm, vertical ratio %, balance."""
     if len(samples) < 2:
         return {}
     out = power_summary(samples) if any(p[7] is not None for p in samples) else {}
@@ -233,8 +234,10 @@ def enrich(row, samples, adjusted_distance=None):
             row["avg_hr"] = sum(rates) / len(rates)
             row.setdefault("max_hr", max(rates))
     stride = max(1, math.ceil(len(samples) / 999))
-    # Preview: [seconds, hr, altitude, lat, lon, distance m, speed m/s, power, cadence]
-    point = lambda p: [*p[:8], *[None] * (8 - len(p[:8])), p[10] if len(p) > 10 else None]
+    # Preview: [seconds, hr, altitude, lat, lon, distance m, speed m/s, power, cadence], and for a recording with
+    # them [temperature °C, ground contact ms, vertical oscillation mm, vertical ratio %, balance % left].
+    extras = 6 if any(v is not None for p in samples for v in p[11:16]) else 1
+    point = lambda p: [*p[:8], *[None] * (8 - len(p[:8])), *p[10:10 + extras], *[None] * (extras - len(p[10:10 + extras]))]
     row["trace"] = [point(p) for p in samples[::stride]]
     if row["trace"] and row["trace"][-1] != point(samples[-1]):
         row["trace"].append(point(samples[-1]))

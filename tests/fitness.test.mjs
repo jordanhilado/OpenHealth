@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mile, defaults, dayNumber, isoDay, monday, metricValue, metricText, runningReport, regression,
-  rolling, performanceHistory, catalogue, customSeries, seasons, annotations } from '../openhealth/static/fitness.js'
-import { scatterPlot, mileagePlot, seasonPlot, loadPlot, customPlot } from '../openhealth/static/plots.js'
+  rolling, performanceHistory, catalogue, customSeries, seasons, annotations, formReport, formRating,
+  formValues } from '../openhealth/static/fitness.js'
+import { scatterPlot, mileagePlot, seasonPlot, loadPlot, customPlot, formPlot } from '../openhealth/static/plots.js'
 
 const start = dayNumber('2025-04-01')
 const session = (offset, overrides = {}) => ({ day: isoDay(start + offset), kind: 'activity', sport: 'Running',
@@ -135,4 +136,35 @@ test('SVG scales stay finite, outliers are pinned, and custom metrics use shared
       assert.ok(plot.hits.length > 0)
     }
   }
+})
+
+test('running form reads each run, rates it and follows pace', () => {
+  const end = isoDay(start + 200)
+  // Twelve wrist-only runs, then twelve with a pod at the waist; faster runs spend less time on the ground.
+  const items = Array.from({ length: 24 }, (_, i) => session(i * 8, { distance: 9 + i % 3 * 2, cadence: 170,
+    stats: { ground_contact: 250 - i % 3 * 20, vertical_oscillation: 90, vertical_ratio: 7.5,
+      ...(i >= 12 ? { balance: 50.9 - i % 2 * .6, step_length: 1200 } : {}) } }))
+  items.push(session(190, { stats: undefined, cadence: undefined }), { ...session(192), sport: 'Cycling', cadence: 85 })
+  const ground = formReport({ items }, end, 'ground', 0), balance = formReport({ items }, end, 'balance', 60)
+  assert.deepEqual([ground.runs.length, ground.rows.length, ground.counts.balance, ground.counts.cadence], [25, 24, 12, 24])
+  assert.deepEqual([ground.recent.n, ground.recent.value, ground.before.n], [2, 220, 11])
+  assert.deepEqual(ground.thirds.map(t => [t.n, t.values.ground]), [[8, 250], [8, 230], [8, 210]])
+  assert.deepEqual([balance.shown.length, balance.rows.length], [7, 6])  // the last 60 days, one run without a reading
+  // Stride comes from the recording, or from speed and cadence: 9 km in an hour at 170 steps a minute.
+  assert.equal(formValues(items[12]).stride, 120)
+  assert.ok(Math.abs(formValues(items[0]).stride - 9000 / 60 / 170 * 100) < 1e-9)
+  assert.deepEqual([209.4, 209.6, 245, 301].map(v => formRating('ground', v)), ['Excellent', 'Very good', 'Good', 'Poor'])
+  assert.deepEqual([50.5, 49.2, 51.6, null].map(v => formRating('balance', v)),
+    ['Balanced', 'Slightly more on the right', 'Far more on the left', null])
+  assert.equal(formRating('cadence', 170), null)
+  for (const report of [ground, balance]) {
+    const plot = formPlot(report, { text: v => String(Math.round(v)), band: report === balance ? [49.5, 50.5] : null }, 600)
+    assert.equal(plot.hits.length, report.rows.length)
+    assert.ok(!/NaN|Infinity/.test(plot.svg))
+  }
+  const pm = performanceHistory({ items }, defaults, end)
+  const [contact, share, ride] = customSeries({ items, days: [] }, pm, report(items), defaults, end, ['run_ground', 'run_balance', 'bike_ground'])
+  assert.equal(contact.points[0].value, 250)
+  assert.equal(share.points[0].value, null)
+  assert.equal(ride, undefined)
 })

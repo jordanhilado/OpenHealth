@@ -17,8 +17,11 @@ const paceOf = (meters, seconds) => meters > 0 && seconds > 0 ? `${paceText(seco
 const speedOf = mps => mps > 0 ? `${fmt(convert(mps * 3.6, 'km/h'), 1)} ${unitLabel('km/h')}` : '—'
 const motion = (a, meters, seconds) => isFoot(a) ? paceOf(meters, seconds) : speedOf(meters / seconds)
 
-// Trace columns: [seconds, hr, altitude, lat, lon, distance m, speed m/s, power, cadence]
-const T = { t: 0, hr: 1, alt: 2, lat: 3, lon: 4, dist: 5, speed: 6, power: 7, cadence: 8 }
+// Trace columns: [seconds, hr, altitude, lat, lon, distance m, speed m/s, power, cadence], and for a recording with
+// them [temperature °C, ground contact ms, vertical oscillation mm, vertical ratio %, balance % on the left foot].
+const T = { t: 0, hr: 1, alt: 2, lat: 3, lon: 4, dist: 5, speed: 6, power: 7, cadence: 8, temp: 9, ground: 10, osc: 11,
+  ratio: 12, balance: 13 }
+const sides = left => `L ${fmt(left, 1)} · R ${fmt(100 - left, 1)}`
 
 function speeds(trace) {
   // Prefer recorded speed; otherwise derive it from distance, smoothed over neighbouring samples.
@@ -52,7 +55,8 @@ function stats(a) {
     ['Stride length', st.step_length ? units(st.step_length / 10, 'cm') : '—'],
     ['Ground contact', units(st.ground_contact, 'ms', 0)],
     ['Vertical oscillation', st.vertical_oscillation ? units(st.vertical_oscillation / 10, 'cm') : '—'],
-    ['Vertical ratio', units(st.vertical_ratio, '%')], ['Steps', fmt(st.strides ? st.strides * 2 : null, 0)],
+    ['Vertical ratio', units(st.vertical_ratio, '%')], ['Left/right balance', st.balance ? sides(st.balance) : '—'],
+    ['Steps', fmt(st.strides ? st.strides * 2 : null, 0)],
     ['Average temperature', st.avg_temp != null ? units(st.avg_temp, '°C', 0) : '—'],
     ['Steady portion', a.steady_min != null ? duration(a.steady_min) : '—'], ['Steady HR', units(a.steady_hr, 'bpm', 0)],
     ['Steady pace', a.raw_mps ? paceOf(1000, 1000 / a.raw_mps) : '—'],
@@ -131,6 +135,13 @@ function charts(a, trace) {
     series(trace, `Elevation (${unitLabel('m')})`, trace.map(p => p[T.alt]), { text: x => fmt(convert(x, 'm'), 0), color: 'teal' }),
     series(trace, `Cadence (${foot ? 'spm' : 'rpm'})`, trace.map(p => p[T.cadence]), { text: x => fmt(x, 0), color: 'purple' }),
     series(trace, 'Power (W)', trace.map(p => p[T.power]), { text: x => fmt(x, 0), color: 'orange' }),
+    foot ? series(trace, `Stride length (${unitLabel('cm')})`, trace.map((p, i) => v[i] > .8 && p[T.cadence] > 60 ? v[i] * 6000 / p[T.cadence] : null),
+      { text: x => fmt(convert(x, 'cm'), us() ? 1 : 0), color: 'teal' }) : '',
+    series(trace, 'Ground contact (ms)', trace.map(p => p[T.ground]), { text: x => fmt(x, 0), color: 'blue' }),
+    series(trace, `Vertical oscillation (${unitLabel('cm')})`, trace.map(p => p[T.osc] == null ? null : p[T.osc] / 10),
+      { text: x => fmt(convert(x, 'cm'), 1), color: 'purple' }),
+    series(trace, 'Left/right balance (% on the left foot)', trace.map(p => p[T.balance]), { text: x => fmt(x, 1), color: 'rose' }),
+    series(trace, `Temperature (${unitLabel('°C')})`, trace.map(p => p[T.temp]), { text: x => fmt(convert(x, '°C'), 0), color: 'orange' }),
   ].join('')
 }
 
@@ -184,6 +195,7 @@ function lapTable(a, laps, title) {
     ['Ground contact', l => l.ground_contact != null ? `${fmt(l.ground_contact, 0)} ms` : null],
     ['Vert. osc.', l => l.vertical_oscillation != null ? `${fmt(convert(l.vertical_oscillation, 'cm'), 1)} ${unitLabel('cm')}` : null],
     ['Vert. ratio', l => l.vertical_ratio != null ? `${fmt(l.vertical_ratio, 1)}%` : null],
+    ['L/R balance', l => l.balance != null ? sides(l.balance) : null],
     ['Form power', l => l.form_power != null ? `${fmt(l.form_power, 0)} W` : null],
     ['Elev +/−', l => l.ascent != null || l.descent != null ? `+${fmt(convert(l.ascent || 0, 'm'), 0)} / −${fmt(convert(l.descent || 0, 'm'), 0)} ${unitLabel('m')}` : null],
   ].filter(([, get]) => laps.some(l => get(l) != null))

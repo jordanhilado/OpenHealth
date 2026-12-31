@@ -29,6 +29,17 @@ def number(value, label, low, high):
     raise Problem(f"{label} must be a number between {low} and {high}.")
 
 
+def left_share(value):
+    """Left/right balance as the percent of ground time spent on the left foot, or None when it is not a balance.
+    Devices write it as percent, tenths or hundredths of a percent."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    for scale in (1, 10, 100):
+        if 30 <= value / scale <= 70:
+            return round(value / scale, 2)
+    return None
+
+
 def integer(value, label, low, high):
     n = number(value, label, low, high)
     if not isinstance(n, int):
@@ -163,12 +174,14 @@ ACTIVITY = {
 }
 BEST_DISTANCES = (400, 800, 1000, 1609.344, 3000, 5000, 10000, 21097.5, 42195)
 RACE_DISTANCES = (5, 10, 21.0975, 42.195)
+# A lap's running form is in the units a lap table shows: stride m, vertical oscillation cm, ground contact ms.
 LAP_FIELDS = ("start", "seconds", "distance", "avg_hr", "max_hr", "speed", "max_speed", "cadence", "power",
-              "ascent", "descent")
-# Extra FIT session values: speeds m/s, temperatures °C, lengths mm, times ms.
+              "ascent", "descent", "stride", "ground_contact", "vertical_oscillation", "vertical_ratio", "balance")
+# Extra FIT session values: speeds m/s, temperatures °C, lengths mm, times ms, balance % of ground time on the left foot.
 STAT_FIELDS = {"avg_speed", "max_speed", "descent", "max_power", "normalized_power", "tss", "aerobic_te",
                "anaerobic_te", "avg_temp", "max_temp", "max_cadence", "vertical_oscillation", "ground_contact",
-               "step_length", "vertical_ratio", "strides", "elapsed", "moving"}
+               "step_length", "vertical_ratio", "balance", "strides", "elapsed", "moving"}
+TRACE_SIZES = (5, 9, 14)  # Route only; with distance, speed, power and cadence; with temperature and running form.
 RUN_FIELDS = {"run_type", "steady", "outlier", "race", "drift_steady", "drift_race", "gap_basis", "estimated_duration"}
 PANEL = {
     "age": ("Age at draw", "years", 20, 85), "albumin": ("Albumin", "g/L", 1, 100),
@@ -337,8 +350,10 @@ def clean(kind, data):
         if not isinstance(points, list) or len(points) > 1000:
             raise Problem("Expected at most 1,000 preview samples.")
         out["trace"] = []
-        for point in points:  # [seconds, hr, altitude, lat, lon] or with [distance, speed, power, cadence] appended
-            if not isinstance(point, list) or len(point) not in (5, 9):
+        # [seconds, hr, altitude, lat, lon], then [distance, speed, power, cadence], then [temperature °C,
+        # ground contact ms, vertical oscillation mm, vertical ratio %, balance % left].
+        for point in points:
+            if not isinstance(point, list) or len(point) not in TRACE_SIZES:
                 raise Problem("Invalid activity sample.")
             out["trace"].append([None if v is None else number(v, "Sample", -1e8, 1e8) for v in point])
     if kind == "activity" and "laps" in data:

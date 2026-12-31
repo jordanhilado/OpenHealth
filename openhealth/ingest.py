@@ -22,7 +22,7 @@ from defusedxml import ElementTree as XML
 from defusedxml.common import DefusedXmlException
 
 from . import overnight, running, store
-from .model import ACTIVITY, DAILY, RUN_FIELDS, Problem, number, text, valid_day
+from .model import ACTIVITY, DAILY, RUN_FIELDS, Problem, left_share, number, text, valid_day
 
 FORMATS = {".csv", ".json", ".fit", ".tcx", ".gpx", ".xml"}
 MAX_UNPACKED = 2 * 1024**3
@@ -449,12 +449,15 @@ def read_fit(run, stream, zone, meta=None, name=None, coros_id=None, provider=No
                 cadence = f.get("cadence")
                 if cadence is not None:
                     cadence += f.get("fractional_cadence") or 0
-                # Indexes 0-9 are shared with TCX/GPX/stream samples; cadence and temperature are FIT extras.
+                # Indexes 0-9 are shared with TCX/GPX/stream samples; cadence, temperature and running form
+                # (ground contact ms, vertical oscillation mm, vertical ratio %, balance % left) are FIT extras.
                 points.append((f["timestamp"], f.get("heart_rate"), f.get("enhanced_altitude", f.get("altitude")),
                                lat * 180 / 2**31 if lat is not None else None,
                                lon * 180 / 2**31 if lon is not None else None,
                                f.get("distance"), f.get("enhanced_speed", f.get("speed")), f.get("power"), True, None,
-                               cadence, f.get("temperature")))
+                               cadence, f.get("temperature"), measured(f.get("stance_time")),
+                               measured(f.get("vertical_oscillation")), measured(f.get("vertical_ratio")),
+                               left_share(f.get("stance_time_balance"))))
     if not sessions and len(points) > 1:
         sessions.append({"start_time": points[0][0], "timestamp": points[-1][0]})
     if not sessions:
@@ -491,6 +494,11 @@ def read_fit(run, stream, zone, meta=None, name=None, coros_id=None, provider=No
                 external=link[2] if link else None, day=link[3] if link else None)
 
 
+def measured(value):
+    """A running-form reading, or None for a missing one: sensors write zero while they have no reading."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 1e5 else None
+
+
 def avg_cadence(f, steps):
     # Running files name this avg_running_cadence (strides per leg); others avg_cadence.
     value = f.get("avg_running_cadence", f.get("avg_cadence"))
@@ -507,6 +515,7 @@ def fit_stats(f, steps):
              "max_cadence": (pick("max_running_cadence", "max_cadence") or 0) * steps or None,
              "vertical_oscillation": f.get("avg_vertical_oscillation"), "ground_contact": f.get("avg_stance_time"),
              "step_length": f.get("avg_step_length"), "vertical_ratio": f.get("avg_vertical_ratio"),
+             "balance": left_share(f.get("avg_stance_time_balance")),
              "strides": f.get("total_strides"), "elapsed": f.get("total_elapsed_time"),
              "moving": f.get("total_moving_time")}
     stats = {k: float(v) for k, v in stats.items() if isinstance(v, (int, float)) and math.isfinite(v)}
@@ -519,7 +528,12 @@ def fit_lap(lap, start, steps):
            "distance": lap.get("total_distance"), "avg_hr": lap.get("avg_heart_rate"), "max_hr": lap.get("max_heart_rate"),
            "speed": pick("enhanced_avg_speed", "avg_speed"), "max_speed": pick("enhanced_max_speed", "max_speed"),
            "cadence": avg_cadence(lap, steps), "power": lap.get("avg_power"),
-           "ascent": lap.get("total_ascent"), "descent": lap.get("total_descent")}
+           "ascent": lap.get("total_ascent"), "descent": lap.get("total_descent"),
+           "ground_contact": measured(lap.get("avg_stance_time")), "vertical_ratio": measured(lap.get("avg_vertical_ratio")),
+           "balance": left_share(lap.get("avg_stance_time_balance"))}
+    for key, name, scale in (("stride", "avg_step_length", 1000), ("vertical_oscillation", "avg_vertical_oscillation", 10)):
+        if measured(lap.get(name)):
+            row[key] = lap[name] / scale  # Millimetres to the metres and centimetres a lap table shows.
     return {k: float(v) for k, v in row.items() if isinstance(v, (int, float)) and math.isfinite(v)}
 
 

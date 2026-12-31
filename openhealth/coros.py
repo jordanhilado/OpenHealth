@@ -16,7 +16,7 @@ import requests
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import ingest, insights, overnight, store
-from .model import DAILY, Problem, today, valid_day
+from .model import DAILY, Problem, left_share, today, valid_day
 
 REGIONS = {key: f"https://mcp{key}.coros.com" for key in ("us", "eu", "cn")}
 SCOPE = "openid offline_access mcp.tools"
@@ -663,6 +663,9 @@ def coros_laps(data):
             v = lap.get(name)
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 row[key] = v / scale
+        side = left_share(lap.get("groundBalance"))  # Only a pod worn at the waist measures each foot.
+        if side:
+            row["balance"] = side
         if row:
             laps.append(row)
     return laps

@@ -7,13 +7,13 @@ import './activity.js'
 import { journal, records } from './logs.js'
 import { coach, refreshCoach } from './coach.js'
 import { sources, settings, showRecoveryKey } from './data.js'
-import { running, fitness, charts, predictor } from './running.js'
+import { running, fitness, charts, predictor, form } from './running.js'
 import { mountPlots, resetPlots } from './plots.js'
 
 const pages = {
   overview: ['Overview', overview, 'overview'], trends: ['Trends', trends, 'trends'],
   running: ['Running', running, 'run'], fitness: ['Fitness & form', fitness, 'bolt'], charts: ['Custom charts', charts, 'trends'],
-  races: ['Race predictor', predictor, 'target'],
+  races: ['Race predictor', predictor, 'target'], form: ['Running form', form, 'run'],
   activities: ['Activities', activities, 'activity'], sleep: ['Sleep', sleep, 'sleep'],
   training: ['Training plan', training, 'training'], journal: ['Journal', journal, 'journal'],
   records: ['Health records', records, 'records'], coach: ['Coach', coach, 'coach'],
@@ -62,7 +62,7 @@ function header() {
   const { demo, connected, poll, syncing } = s.db
   return `<header class="page-head">
     <div class="page-left"><h1>${pages[parentPage(s.page)][0]}</h1>
-    ${['overview', 'running', 'races', 'fitness', 'charts', 'activities', 'sleep', 'journal', 'training', 'records'].includes(s.page) ? dayStrip() : ''}</div>
+    ${['overview', 'running', 'form', 'races', 'fitness', 'charts', 'activities', 'sleep', 'journal', 'training', 'records'].includes(s.page) ? dayStrip() : ''}</div>
     <div class="page-actions">${small('open-coach', 'Open Coach', 'coach')}${demo ?
       `<span class="sample-label"><i></i>Demo data</span><button class="btn primary" ${action('setup')}>${s.session.configured ? 'Sign in' : 'Use my data'}${icon('arrow', 16)}</button>` :
       `${connected ? `<button class="sync-now ${syncing ? 'spin' : ''}" ${action('sync-now')} title="Last poll: ${esc(timestamp(poll?.started))}" ${syncing ? 'disabled' : ''}>${icon('sync', 17)}${syncing ? 'Syncing…' : 'Sync now'}</button>` :
@@ -130,7 +130,7 @@ function draw(top) {
   const app = $('#app')
   const rail = spot($('aside nav [aria-current]'), 'aside'), pill = spot(control()?.querySelector('.selected'), segments)
   document.title = `${pages[s.page][0]} · OpenHealth`
-  const report = ['running', 'races', 'fitness', 'charts'].includes(s.page)
+  const report = ['running', 'form', 'races', 'fitness', 'charts'].includes(s.page)
   app.className = `shell${report ? ' report-shell' : ''}`
   if (!s.db.demo) window.setTheme(s.db.profile.theme, s.db.profile.palette)
   resetPlots()

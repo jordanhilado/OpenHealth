@@ -89,6 +89,15 @@ def sample(end):
                        steady=steady, race=race, outlier=i % 89 == 2, steady_min=minutes - 5, gap_basis="sample",
                        power=round(70 * raw), power20=round(76 * raw), elevation=random.randint(10, 210),
                        cadence=random.randint(156, 180))
+        # Running form from its own generator, so the figures above stay as they were. A pod joins 45 days back.
+        gait = Random(i)
+        step = raw * 60 / session["cadence"] * 1000
+        bounce = round(gait.gauss(93 - 4 * (raw - 3), 4))
+        session["stats"] = {"step_length": round(step), "vertical_oscillation": bounce,
+                            "ground_contact": round(gait.gauss(262 - 26 * (raw - 2.6) + .03 * i, 6)),
+                            "vertical_ratio": round(bounce / step * 100, 1)}
+        if i < 45:
+            session["stats"].update(balance=round(gait.gauss(50.4, .35), 1), avg_temp=round(gait.gauss(14, 4)))
         if minutes >= 60:
             session["drift_pct"] = round(random.gauss(2 + math.sin(i / 26), 3.4), 2)
     for a in rows:

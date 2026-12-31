@@ -248,7 +248,9 @@ class Archive:
 
 def sample_ranges(trace):
     result = {}
-    for k, n in (("hr", 1), ("altitude_m", 2), ("speed_mps", 6), ("power", 7), ("cadence", 8)):
+    for k, n in (("hr", 1), ("altitude_m", 2), ("speed_mps", 6), ("power", 7), ("cadence", 8), ("temperature_c", 9),
+                 ("ground_contact_ms", 10), ("vertical_oscillation_mm", 11), ("vertical_ratio_pct", 12),
+                 ("left_balance_pct", 13)):
         values = [p[n] for p in trace if len(p) > n and p[n] is not None]
         if values:
             result[k] = [min(values), max(values)]
@@ -300,6 +302,14 @@ def describe(row, us, keys, question):
                 parts.append(f"{row[key]:g} {label}")
         if "elevation" in row:
             parts.append(f"{row['elevation'] * 3.28084:.0f} ft ascent" if us else f"{row['elevation']:g} m ascent")
+        stats = row.get("stats") if isinstance(row.get("stats"), dict) else {}
+        for key, label, scale in (("ground_contact", "ms ground contact", 1), ("step_length", "cm stride", .1),
+                                  ("vertical_oscillation", "cm vertical oscillation", .1),
+                                  ("vertical_ratio", "% vertical ratio", 1), ("avg_temp", "°C", 1)):
+            if stats.get(key):
+                parts.append(f"{stats[key] * scale:.3g} {label}")
+        if stats.get("balance"):
+            parts.append(f"{stats['balance']:g}% of ground time on the left foot")
         if kind == "scheduled":
             parts.append("completed" if row["done"] else "paused" if row.get("paused") else "planned")
             if row.get("plan"):
@@ -313,7 +323,7 @@ def describe(row, us, keys, question):
                     values = [f"{lap[k]:g} {u}" for k, u in (("distance", "m"), ("seconds", "s"), ("avg_hr", "bpm")) if k in lap]
                     if values:
                         parts.append(f"Lap {n}: " + ", ".join(values))
-        if row.get("sample_ranges") and re.search(r"sample|range|heart rate|power|cadence", question):
+        if row.get("sample_ranges") and re.search(r"sample|range|heart rate|power|cadence|form|ground|stride|oscillat|balance|temperature", question):
             parts.extend(f"{key}: {low:g} to {high:g}" for key, (low, high) in row["sample_ranges"].items())
     elif kind == "custom_chart":
         parts.append(", ".join(row["series"]))
